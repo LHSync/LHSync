@@ -81,6 +81,8 @@ class SetupRunner {
   bool WaitFor(double seconds);  // false when stopping
   void CheckServer(const Adb &adb);
   void PollSteps(const Adb &adb);
+  // "adb connect" to each device that announces adb over TCP (mDNS service _adb._tcp).
+  void ConnectAnnounced(const Adb &adb);
   void Install(const Adb &adb);
   void SshInstall(const std::string &manifest_id, const std::string &target);
   void PcRound(const pages::Command *cmd);

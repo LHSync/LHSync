@@ -28,6 +28,24 @@ TEST_CASE("devices -l output") {
   CHECK(ParseDevices("").empty());
 }
 
+TEST_CASE("mdns services output") {
+  std::vector<AdbMdnsService> s = ParseMdnsServices(
+      "List of discovered mdns services\n"
+      "adb-1WMHH000000001-Xy12Ab\t_adb._tcp\t192.168.1.20:5555\n"
+      "adb-1WMHH000000002-Cd34Ef\t_adb-tls-connect._tcp.\t192.168.1.21:37000\r\n"
+      "* daemon started successfully\n"
+      "broken\t_adb._tcp\n"
+      "nohost\t_adb._tcp\t192.168.1.22\n");
+  REQUIRE(s.size() == 2);
+  CHECK(s[0].instance == "adb-1WMHH000000001-Xy12Ab");
+  CHECK(s[0].type == "_adb._tcp");
+  CHECK(s[0].address == "192.168.1.20:5555");
+  CHECK(s[1].type == "_adb-tls-connect._tcp");
+  CHECK(s[1].address == "192.168.1.21:37000");
+  CHECK(ParseMdnsServices("List of discovered mdns services\n\n").empty());
+  CHECK(ParseMdnsServices("").empty());
+}
+
 TEST_CASE("getprop, su -c id, versions") {
   CHECK(ParseGetprop("seacliff\r\n") == "seacliff");
   CHECK(ParseGetprop("\n\n") == "");

@@ -67,6 +67,23 @@ std::vector<AdbDeviceLine> ParseDevices(const std::string &output) {
   return out;
 }
 
+std::vector<AdbMdnsService> ParseMdnsServices(const std::string &output) {
+  std::vector<AdbMdnsService> out;
+  for (const std::string &raw : Split(output, '\n')) {
+    std::string line = Trim(raw);
+    if (line.empty() || line[0] == '*' || StartsWith(line, "List of")) continue;
+    std::vector<std::string> w = Words(line);
+    if (w.size() < 3 || w[2].find(':') == std::string::npos) continue;
+    AdbMdnsService s;
+    s.instance = w[0];
+    s.type = w[1];
+    if (!s.type.empty() && s.type.back() == '.') s.type.pop_back();
+    s.address = w[2];
+    out.push_back(s);
+  }
+  return out;
+}
+
 std::string ParseGetprop(const std::string &output) {
   for (const std::string &l : Split(output, '\n')) {
     std::string t = Trim(l);
