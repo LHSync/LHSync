@@ -30,7 +30,7 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 ## Requirements
 
 - Windows 10 or 11, x64, with SteamVR started once.
-- A headset of the table above. Quest: Magisk and a USB cable for the install.
+- A headset of the table above. Quest: Magisk, and adb over USB or the network for the install.
 - PC and headset on one network.
 - At least 2 base stations.
 

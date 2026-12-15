@@ -187,7 +187,7 @@ inline constexpr StringEntry kStrings[] = {
   {"modules.device.network", "{model} over the network"},
   {"modules.device.found", "Headset over USB"},
   {"modules.device.found_network", "Headset over the network"},
-  {"modules.connect", "Connect the headset with a USB cable"},
+  {"modules.connect", "Connect the headset over USB or network adb"},
   {"modules.usb_debugging", "Allow USB debugging in the headset"},
   {"modules.root", "Allow root access for Shell in Magisk"},
   {"modules.not_installed", "{model}, not installed"},
