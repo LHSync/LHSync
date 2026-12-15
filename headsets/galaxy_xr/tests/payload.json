@@ -1,0 +1,29 @@
+{
+  "kind": "galaxy_xr_sensor",
+  "GxrCameraCalibration": [
+    {
+      "Id": 0,
+      "ImageSize": [800, 600],
+      "SensorType": "GXR-IR",
+      "Shutter": { "Type": "Global" },
+      "DeviceFromCamera": [1, 0, 0, -0.05,
+                           0, 0.9396926207859084, -0.3420201433256687, 0.02,
+                           0, 0.3420201433256687, 0.9396926207859084, -0.04,
+                           0, 0, 0, 1],
+      "Projection": { "Model": "PinholeXY", "Coefficients": [301.2, 299.8, 401.5, 298.3] },
+      "Distortion": { "Model": "Fisheye62", "Coefficients": [0.28, -0.09, 0.018, -0.001, 0.0, 0.0, 0.0003, 0.0002] }
+    },
+    {
+      "Id": 1,
+      "ImageSize": [800, 600],
+      "SensorType": "GXR-IR",
+      "Shutter": { "Type": "Global" },
+      "DeviceFromCamera": [1, 0, 0, 0.05,
+                           0, 0.9396926207859084, -0.3420201433256687, 0.02,
+                           0, 0.3420201433256687, 0.9396926207859084, -0.04,
+                           0, 0, 0, 1],
+      "Projection": { "Model": "PinholeXY", "Coefficients": [300.7, 300.1, 398.9, 301.6] },
+      "Distortion": { "Model": "Fisheye62", "Coefficients": [0.27, -0.08, 0.017, -0.001, 0.0, 0.0, -0.0001, 0.0004] }
+    }
+  ]
+}

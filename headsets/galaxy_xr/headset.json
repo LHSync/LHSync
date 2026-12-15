@@ -1,0 +1,3 @@
+{ "id": "galaxy_xr",
+  "models": [ { "name": "Galaxy XR", "codenames": [], "hmd_names": [] } ],
+  "install": { "method": "external", "project": "questlhsync-galaxy-xr" } }

@@ -1,0 +1,34 @@
+/* Device interface of a headset part: lhsyncd.c calls these functions; each headset's backend implements them. */
+#ifndef LHSYNC_HEADSETS_COMMON_HEADSET_H
+#define LHSYNC_HEADSETS_COMMON_HEADSET_H
+
+#include <stddef.h>
+#include <sys/types.h>
+
+/* Version of the headset part, from the repository's VERSION file. */
+#ifndef LHSYNC_PART_VERSION
+#define LHSYNC_PART_VERSION "dev"
+#endif
+
+/* Label of stray output of the camera reader: "E <hs_capture_name>: <text>". */
+extern const char *const hs_capture_name;
+
+/* Writes one line to the headset's log. */
+void hs_log(const char *line);
+
+/* Runs once after lhsyncd has bound its ports; argc and argv are lhsyncd's. */
+void hs_init(int argc, char **argv);
+
+/* Serial, model and firmware, n bytes each. */
+void hs_device_info(char *serial, char *model, char *fw, size_t n);
+
+/* Camera calibration for a new client: *data is malloc'd (the caller frees it), name is the name of the "C" line. */
+int hs_calibration(char **data, size_t *len, char *name, size_t n);
+
+/* Starts the camera reader with stdout and stderr on out_fd (the caller closes its copy). */
+pid_t hs_capture_start(int out_fd, char *msg, size_t n);
+
+/* State of the parts the camera reader needs. */
+int hs_self_check(char *msg, size_t n);
+
+#endif
