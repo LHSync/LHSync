@@ -335,6 +335,13 @@ void SetupRunner::CheckServer(const Adb &adb) {
   Changed();
 }
 
+void SetupRunner::ConnectAnnounced(const Adb &adb) {
+  platform::RunResult r = adb.Run({"mdns", "services"}, 5.0);
+  if (!r.started || r.exit_code != 0) return;
+  for (const AdbMdnsService &s : ParseMdnsServices(r.output))
+    if (s.type == "_adb._tcp") adb.Run({"connect", s.address}, 5.0);
+}
+
 void SetupRunner::PollSteps(const Adb &adb) {
   // Devices.
   platform::RunResult r = adb.Run({"devices", "-l"});
@@ -354,6 +361,7 @@ void SetupRunner::PollSteps(const Adb &adb) {
     d.authorized = l.state == "device";
     devices.push_back(d);
   }
+  if (devices.empty()) ConnectAnnounced(adb);
   // Codename and model.
   for (pages::AdbDevice &d : devices) {
     if (!d.authorized) continue;

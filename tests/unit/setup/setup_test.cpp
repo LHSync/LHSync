@@ -255,6 +255,18 @@ TEST_CASE("no device") {
   CHECK(env.Count("devices -l") >= 2);  // the device poll repeats
 }
 
+TEST_CASE("no device: adb connect to a device that announces adb over TCP") {
+  Env env("announced.adbscript");
+  SetupRunner r(Opts(env, FreePort(), FreePort()));
+  r.Start();
+  r.SetActive(true);
+  Rounds(r, 3);
+  CHECK(env.Count("mdns services") >= 2);
+  CHECK(env.Count("connect 192.168.1.20:5555") >= 2);
+  CHECK(env.Count("connect 192.168.1.21") == 0);  // wireless debugging: adb connects paired devices itself
+  r.Stop();
+}
+
 TEST_CASE("steps run only while the Modules tab is shown") {
   Env env("no_device.adbscript");
   SetupRunner r(Opts(env, FreePort(), FreePort()));

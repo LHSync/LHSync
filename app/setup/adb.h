@@ -21,6 +21,16 @@ struct AdbDeviceLine {
 // Device lines of "adb devices -l" output.
 std::vector<AdbDeviceLine> ParseDevices(const std::string &output);
 
+// One line of "adb mdns services": a device that announces adb on the network.
+struct AdbMdnsService {
+  std::string instance;
+  std::string type;     // _adb._tcp (adb over TCP), _adb-tls-connect._tcp, _adb-tls-pairing._tcp
+  std::string address;  // <address>:<port>
+};
+
+// Service lines of "adb mdns services" output.
+std::vector<AdbMdnsService> ParseMdnsServices(const std::string &output);
+
 // First line of a getprop value, trimmed.
 std::string ParseGetprop(const std::string &output);
 
