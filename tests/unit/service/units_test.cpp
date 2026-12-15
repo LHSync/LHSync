@@ -206,6 +206,9 @@ TEST_CASE("hmd names: manifests' hmd_names, letters and digits, longest match") 
   CHECK(ModelForHmd(mods, "Meta Quest 3") == "Quest 3");
   CHECK(ModelForHmd(mods, "Oculus Quest Pro") == "Quest Pro");
   CHECK(ModelForHmd(mods, "SOMECAST-QUEST3S") == "Quest 3S");
+  CHECK(ModelForHmd(mods, "Samsung Galaxy XR") == "Galaxy XR");
+  CHECK(ModelForHmd(mods, "XRVST2UE") == "Galaxy XR");
+  CHECK(ModelForHmd(mods, "SM-I610") == "Galaxy XR");
   CHECK(ModelForHmd(mods, "generic_hmd").empty());
   CHECK(ModelForHmd(mods, "").empty());
 }
