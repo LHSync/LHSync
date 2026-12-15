@@ -35,6 +35,7 @@ bool ReadRoomSeqlock(const void *mem, size_t size, openhouse_room *out, int max_
 class RoomTracker {
  public:
   // Fills out (stations, origin OpenHouse, held, settled, epoch, room) from a consistent copy taken at now.
+  // settled: the room's own settled flag and this tracker's rule. epoch: raised by a move or a new room epoch.
   void Update(double now, const openhouse_room &room, StationSnapshot &out);
 
  private:
@@ -44,6 +45,7 @@ class RoomTracker {
   };
   std::map<std::string, Place> place_;  // per serial: the place at the last move or at first sight
   std::string room_;
+  uint64_t room_epoch_ = 0;  // the room's epoch at the last Update
   bool first_ = true;
   double last_move_ = 0;
   uint64_t epoch_ = 0;
