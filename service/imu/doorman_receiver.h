@@ -19,10 +19,8 @@ constexpr const char *kDoormanReceiverPrefix = "OHDG-";
 constexpr double kDoormanRetryS = 10.0;
 // 5 s: age of the device list SourceFor answers from.
 constexpr double kDoormanListS = 5.0;
-// 2 ms: timeout of the first read of an interface in each pass.
-constexpr double kDoormanReadS = 0.002;
-// 64: reads of 0 timeout of one interface in one pass, at most.
-constexpr int kDoormanDrainReads = 64;
+// 0.05 s: timeout of one read of an interface; each interface is read on its own thread.
+constexpr double kDoormanReadS = 0.05;
 // 512 bytes: report buffer.
 constexpr size_t kDoormanReportBytes = 512;
 

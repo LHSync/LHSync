@@ -45,7 +45,14 @@ struct DongleTable {
   std::map<std::string, double> retry_until;
 };
 
-// The reader thread of the dongle being run on this thread; null on other threads.
+// One run of a dongle's reader threads (one per interface), which share one parser.
+struct ReaderRun {
+  std::atomic<bool> stop{false};
+  std::mutex m;  // parser
+  DoormanParser parser;
+};
+
+// The dongle whose reader thread this is; null on other threads.
 thread_local const Dongle *tls_reader = nullptr;
 
 class Dongle : public std::enable_shared_from_this<Dongle> {
@@ -54,11 +61,12 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
       : serial_(std::move(upper_serial)), o_(o), table_(std::move(table)) {}
 
   ~Dongle() {
-    if (thread_.joinable()) {
-      if (thread_.get_id() == std::this_thread::get_id())
-        thread_.detach();
+    for (auto &t : threads_) {
+      if (!t.joinable()) continue;
+      if (t.get_id() == std::this_thread::get_id())
+        t.detach();
       else
-        thread_.join();
+        t.join();
     }
   }
 
@@ -67,7 +75,7 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
     return failed_;
   }
 
-  // Registers a started source; starts the reader when it is not running.
+  // Registers a started source; starts the reader threads when they are not running.
   bool Add(const std::shared_ptr<SlotState> &st) {
     std::lock_guard<std::mutex> g(m_);
     if (failed_) return false;
@@ -78,11 +86,12 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
         if (auto p = o_.hid->Open(d.path)) ports.push_back(std::move(p));
       }
       if (ports.empty()) return false;
-      auto stop = std::make_shared<std::atomic<bool>>(false);
-      stop_ = stop;
+      auto run = std::make_shared<ReaderRun>();
+      run_ = run;
       running_ = true;
       auto self = shared_from_this();
-      thread_ = std::thread([self, stop, p = std::move(ports)]() mutable { self->Loop(std::move(p), *stop); });
+      for (auto &p : ports)
+        threads_.emplace_back([self, run, port = std::move(p)]() mutable { self->ReadPort(std::move(port), *run); });
     }
     st->active = true;
     slots_.push_back(st);
@@ -91,7 +100,7 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
 
   // Unregisters a source. No sink call of it runs or starts after it returns.
   void Remove(const std::shared_ptr<SlotState> &st) {
-    std::thread t;
+    std::vector<std::thread> ts;
     {
       std::lock_guard<std::mutex> g(m_);
       for (size_t i = 0; i < slots_.size(); i++)
@@ -100,17 +109,19 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
           break;
         }
       st->active = false;
-      if (slots_.empty() && thread_.joinable()) {
-        if (stop_) *stop_ = true;
+      if (slots_.empty() && running_) {
+        if (run_) run_->stop = true;
         running_ = false;
-        t = std::move(thread_);
+        ts = std::move(threads_);
+        threads_.clear();
       }
     }
     if (tls_reader != this) {
       std::lock_guard<std::mutex> wait(st->mutex);
     }
-    if (t.joinable()) {
-      if (t.get_id() == std::this_thread::get_id())
+    for (auto &t : ts) {
+      if (!t.joinable()) continue;
+      if (tls_reader == this)  // from a sink, on a reader thread
         t.detach();
       else
         t.join();
@@ -118,56 +129,61 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
   }
 
  private:
-  void Loop(std::vector<std::unique_ptr<ReceiverPort>> ports, const std::atomic<bool> &stop) {
+  // Reads one interface until the run stops or a read fails (the dongle fails); its reports go to the run's parser.
+  void ReadPort(std::unique_ptr<ReceiverPort> port, ReaderRun &run) {
     tls_reader = this;
-    DoormanParser parser;
-    std::vector<std::shared_ptr<SlotState>> targets;
     uint8_t buf[kDoormanReportBytes];
-    double arrival = 0;
-    auto on_frame = [&](int slot, const uint8_t *f, size_t n) {
-      ImuSample s;
-      if (!DecodeDoormanImu(f, n, arrival, &s)) return;
-      targets.clear();
-      {
-        std::lock_guard<std::mutex> g(m_);
-        if (stop) return;
-        for (const auto &st : slots_)
-          if (st->slot == slot) targets.push_back(st);
-      }
-      for (const auto &st : targets) {
-        std::lock_guard<std::mutex> g(st->mutex);
-        if (!st->active) continue;
-        st->sink->OnImu(st->key, s);
-        st->samples++;
-      }
-    };
+    std::vector<std::pair<int, ImuSample>> got;
+    std::vector<std::shared_ptr<SlotState>> targets;
     bool gone = false;
-    while (!stop && !gone) {
-      for (auto &port : ports) {
-        double timeout = kDoormanReadS;
-        for (int k = 0; k <= kDoormanDrainReads && !stop; k++) {
-          int n = port->Read(buf, sizeof buf, timeout);
-          if (n < 0) {
-            gone = true;
-            break;
-          }
-          if (n == 0) break;
-          timeout = 0;
-          arrival = o_.clock();
-          const uint8_t *r = buf;
-          size_t len = (size_t)n;
-          if (o_.report_id_byte) {
-            r++;
-            len--;
-          }
-          parser.Feed(r, len, on_frame);
-        }
-        if (gone || stop) break;
+    while (!run.stop) {
+      int n = port->Read(buf, sizeof buf, kDoormanReadS);
+      if (n < 0) {
+        gone = true;
+        break;
       }
+      if (n == 0) continue;
+      const double arrival = o_.clock();
+      const uint8_t *r = buf;
+      size_t len = (size_t)n;
+      if (o_.report_id_byte) {
+        r++;
+        len--;
+      }
+      got.clear();
+      {
+        std::lock_guard<std::mutex> g(run.m);
+        run.parser.Feed(r, len, [&](int slot, const uint8_t *f, size_t fn) {
+          ImuSample s;
+          if (DecodeDoormanImu(f, fn, arrival, &s)) got.push_back({slot, s});
+        });
+      }
+      for (const auto &e : got) Deliver(e.first, e.second, run.stop, targets);
     }
-    ports.clear();
-    if (gone) Fail();
+    port.reset();
+    if (gone) {
+      run.stop = true;
+      Fail();
+    }
     tls_reader = nullptr;
+  }
+
+  // Gives a sample of a slot to the slot's active sources.
+  void Deliver(int slot, const ImuSample &s, const std::atomic<bool> &stop,
+               std::vector<std::shared_ptr<SlotState>> &targets) {
+    targets.clear();
+    {
+      std::lock_guard<std::mutex> g(m_);
+      if (stop) return;
+      for (const auto &st : slots_)
+        if (st->slot == slot) targets.push_back(st);
+    }
+    for (const auto &st : targets) {
+      std::lock_guard<std::mutex> g(st->mutex);
+      if (!st->active) continue;
+      st->sink->OnImu(st->key, s);
+      st->samples++;
+    }
   }
 
   void Fail() {
@@ -185,12 +201,12 @@ class Dongle : public std::enable_shared_from_this<Dongle> {
   const std::string serial_;
   const DoormanOptions o_;
   std::shared_ptr<DongleTable> table_;
-  mutable std::mutex m_;  // slots_, running_, failed_, thread_, stop_
+  mutable std::mutex m_;  // slots_, running_, failed_, threads_, run_
   std::vector<std::shared_ptr<SlotState>> slots_;
   bool running_ = false;
   bool failed_ = false;
-  std::thread thread_;
-  std::shared_ptr<std::atomic<bool>> stop_;
+  std::vector<std::thread> threads_;
+  std::shared_ptr<ReaderRun> run_;
 };
 
 class DoormanSource : public ImuSource {
