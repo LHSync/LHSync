@@ -38,4 +38,19 @@ static inline unsigned cv_fix(const unsigned cfg0[CV_NRDI], unsigned fixed[CV_NR
   return changed;
 }
 
+/* The RDIs that a reset to VC 0 (the kernel's, at a stream start) would make filter what a lower RDI filters: enabled,
+ * on a VC other than 0, with a lower enabled RDI on VC 0 and their data type. A bit each; their values are watched. */
+static inline unsigned cv_watch(const unsigned cfg0[CV_NRDI]) {
+  unsigned m = 0;
+  for (int n = 1; n < CV_NRDI; n++) {
+    if (!(cfg0[n] & CV_EN) || cv_vc(cfg0[n]) == 0) continue;
+    for (int j = 0; j < n; j++)
+      if (cv_takes(cfg0, j, 0, cfg0[n])) {
+        m |= 1u << n;
+        break;
+      }
+  }
+  return m;
+}
+
 #endif
