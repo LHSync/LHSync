@@ -61,6 +61,7 @@ struct Room {
     REQUIRE_MESSAGE(writer.Create(name, &error), error);
     source = MakeOpenHouseRoomSource(name);
     step.room = "room-a";
+    step.settled = 1;
     step.stations = {Station("LHB-00000001", 1, 2, 3), Station("LHB-00000002", -1, 2, 3)};
   }
   // Writes step with beat at time t (s after t0) and reads at the same time.
@@ -219,6 +220,26 @@ TEST_CASE("openhouse_room: settled after 3 s without a move and with 2 stations"
     CHECK(s.stations.size() == 1);
     CHECK_FALSE(s.settled);
   }
+}
+
+TEST_CASE("openhouse_room: the room's settled flag and epoch") {
+  Room r;
+  StationSnapshot s;
+  r.step.settled = 0;
+  REQUIRE(r.ReadAt(0, s));
+  REQUIRE(r.ReadAt(10, s));
+  CHECK_FALSE(s.settled);  // still for 10 s, but OpenHouse is not settled
+  uint64_t e = s.epoch;
+  r.step.settled = 1;
+  REQUIRE(r.ReadAt(11, s));
+  CHECK(s.settled);
+  CHECK(s.epoch == e);
+  r.step.epoch = 1;  // a new settled room without a move above our thresholds
+  REQUIRE(r.ReadAt(12, s));
+  CHECK(s.epoch == e + 1);
+  CHECK(s.settled);
+  REQUIRE(r.ReadAt(13, s));
+  CHECK(s.epoch == e + 1);
 }
 
 TEST_CASE("openhouse_room: the room id changes") {

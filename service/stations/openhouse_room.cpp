@@ -84,6 +84,7 @@ void RoomTracker::Update(double now, const openhouse_room &room, StationSnapshot
   if (first_ || id != room_) {
     place_.clear();
     room_ = id;
+    room_epoch_ = room.epoch;
     last_move_ = now;
     first_ = false;
   }
@@ -114,12 +115,11 @@ void RoomTracker::Update(double now, const openhouse_room &room, StationSnapshot
     }
     out.stations.push_back(s);
   }
-  if (moved) {
-    epoch_++;
-    last_move_ = now;
-  }
+  if (moved) last_move_ = now;
+  if (moved || room.epoch != room_epoch_) epoch_++;
+  room_epoch_ = room.epoch;
   out.epoch = epoch_;
-  out.settled = (int)out.stations.size() >= kRoomSettleStations && now - last_move_ >= kRoomSettleS;
+  out.settled = room.settled != 0 && (int)out.stations.size() >= kRoomSettleStations && now - last_move_ >= kRoomSettleS;
 }
 
 std::unique_ptr<StationSource> MakeOpenHouseRoomSource(const std::string &mapping_name) {
