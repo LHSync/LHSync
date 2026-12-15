@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "blobs.h"
+#include "csid_vc.h"
 #include "lhsight.h"
 #include "twin_cams.h"
 
@@ -64,6 +65,8 @@ static double lag_sum;
 static u32 lag_n;
 static clockid_t ts_clock = -1;  // clock of the V4L2 timestamps
 static unsigned reading;         // cameras read
+static unsigned given;           // cameras to read, as lhsight_main was given them
+static int vc_off;               // CSID VC filters left as they are: a write failed
 static int backup[NCAM];         // camera read instead of a camera that delivers another's image, -1 for none
 static struct tw_state tw;       // the cameras read at the start, compared (twin_cams.h)
 static int settled;              // compared: frames go out
@@ -372,6 +375,72 @@ static void settle(void) {
   out("I lhsight: reading cameras %s, short frames only", rd);
 }
 
+// Compares the cameras given again, from their next frames (twin_cams.h).
+static void compare_again(void) {
+  memset(&tw, 0, sizeof tw);
+  settled = 0;
+  reading = given;
+  for (int k = 0; k < NCAM; k++)
+    if (reading >> k & 1) mark_read(&C[k]);
+  char rd[40];
+  list_cameras(rd, sizeof rd, reading, ", ");
+  out("I lhsight: comparing cameras %s before sending frames", rd);
+}
+
+// ---------------------------------------------------------------- CSID VC filters (csid_vc.h)
+// Valve's camss register ioctls on a video node: registers of the CSID behind it; S_REGS_DELAYED writes at a frame's end.
+struct csid_reg { int type; u32 offset, value; };  // type 0: CSID register
+struct csid_regs { u32 count; struct csid_reg *regs; };
+#define VIDIOC_PRIV_G_REGS _IOWR('V', BASE_VIDIOC_PRIVATE + 2, struct csid_regs)
+#define VIDIOC_PRIV_S_REGS_DELAYED _IOW('V', BASE_VIDIOC_PRIVATE + 5, struct csid_regs)
+
+static int csid_read(int fd, u32 v[CV_NRDI]) {
+  struct csid_reg r[CV_NRDI];
+  for (int n = 0; n < CV_NRDI; n++) r[n] = (struct csid_reg){0, CV_CFG0(n), 0};
+  struct csid_regs q = {CV_NRDI, r};
+  if (ioctl(fd, VIDIOC_PRIV_G_REGS, &q)) return -1;
+  for (int n = 0; n < CV_NRDI; n++) v[n] = r[n].value;
+  return 0;
+}
+
+// Sets the VC filters of the CSID behind camera k apart (cv_fix) while it streams. Returns 1 when it wrote them, or a
+// write failed: the cameras are compared again, a camera that still delivers another's image is left out. 0 when none
+// needed it, or the kernel has no such ioctls.
+static int fix_vcs(int k) {
+  struct cam *c = &C[k];
+  u32 v[CV_NRDI], want[CV_NRDI];
+  if (vc_off || csid_read(c->vfd, v)) return 0;
+  unsigned m = cv_fix(v, want);
+  if (!m) return 0;
+  struct csid_reg r[CV_NRDI];
+  struct csid_regs q = {0, r};
+  char what[128];
+  int L = 0;
+  for (int n = 0; n < CV_NRDI; n++)
+    if (m >> n & 1) {
+      r[q.count++] = (struct csid_reg){0, CV_CFG0(n), want[n]};
+      L += snprintf(what + L, sizeof what - L, "%sRDI%d VC %u -> %u", L ? ", " : "", n, cv_vc(v[n]), cv_vc(want[n]));
+    }
+  const char *why = "not applied within 300 ms";
+  if (ioctl(c->vfd, VIDIOC_PRIV_S_REGS_DELAYED, &q)) why = strerror(errno);
+  else
+    for (int t = 0; t < 60; t++) {  // applied at the end of the next frame
+      usleep(5000);
+      if (csid_read(c->vfd, v)) { why = strerror(errno); break; }
+      int done = 1;
+      for (int n = 0; n < CV_NRDI; n++)
+        if (m >> n & 1 && v[n] != want[n]) done = 0;
+      if (!done) continue;
+      out("I %s: CSID RDIs filtered one VC, set apart: %s", c->dev, what);
+      compare_again();
+      return 1;
+    }
+  vc_off = 1;
+  out("W %s: CSID RDIs filter one VC, not set apart (%s: %s)", c->dev, what, why);
+  compare_again();
+  return 1;
+}
+
 static void frame(int k, int i, const struct v4l2_buffer *b) {
   struct cam *c = &C[k];
   if (!settled) {  // no frame goes out before the cameras are compared
@@ -439,6 +508,9 @@ static void poll_camera(int k) {
     // A new frame: not queued, and a sequence number other than the last one read.
     if (!(b[i].flags & V4L2_BUF_FLAG_QUEUED) && b[i].sequence != c->seq[i]) idx[n++] = i;
   }
+  // Frames again after none, or a pause: the stream (re)started and the kernel set the CSID's VC filters; the frames
+  // found predate a change of them.
+  if (n && (!c->last || now_s(CLOCK_MONOTONIC) - c->last > STALLED) && fix_vcs(k)) return;
   for (int a = 1; a < n; a++)  // oldest first
     for (int j = a; j > 0 && b[idx[j]].sequence < b[idx[j - 1]].sequence; j--) { int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; }
   for (int j = 0; j < n; j++) {
@@ -462,7 +534,7 @@ static double due(const struct cam *c, double t) {
 
 int lhsight_main(unsigned cameras, const int backups[NCAM]) {
   if (!(cameras & ((1u << NCAM) - 1))) cameras = (1u << NCAM) - 1;
-  reading = cameras & ((1u << NCAM) - 1);
+  reading = given = cameras & ((1u << NCAM) - 1);
   for (int k = 0; k < NCAM; k++) backup[k] = backups ? backups[k] : -1;
   pid_t xr = xrservice_pid();
   if (!xr) { out("E XRService (the headset's tracking) is not running"); return 2; }
@@ -511,6 +583,8 @@ int lhsight_main(unsigned cameras, const int backups[NCAM]) {
       next_beat = t + 1;
       struct pollfd pf = {pidfd, POLLIN, 0};
       if (pidfd >= 0 && poll(&pf, 1, 0) == 1) { out("W XRService exited"); return 3; }
+      for (int k = 0; k < NCAM; k++)  // a stream restarted without a pause
+        if (reading >> k & 1 && C[k].last && t - C[k].last <= STALLED && fix_vcs(k)) break;
       out("T %llu scans %u scan_us %.0f torn %u polls %u lag_us %.0f", (unsigned long long)(t * 1e6), nscan,
           nscan ? scan_ns / 1e3 / nscan : 0.0, ntorn, npoll, lag_n ? lag_sum / lag_n * 1e6 : 0.0);
       lag_sum = 0;
