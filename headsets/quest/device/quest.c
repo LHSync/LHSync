@@ -83,7 +83,8 @@ static char *read_file(const char *path, size_t *len) {
   return buf;
 }
 
-int hs_calibration(char **data, size_t *len, char *name, size_t n) {
+int hs_calibration(char **data, size_t *len, char *name, size_t n, const char *use) {
+  (void)use; /* the Quest reader writes no U line */
   char path[512];
   *data = calibration(path, sizeof path) ? read_file(path, len) : NULL;
   if (!*data) {

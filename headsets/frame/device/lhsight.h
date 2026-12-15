@@ -2,7 +2,9 @@
 #ifndef LHSYNC_HEADSETS_FRAME_LHSIGHT_H
 #define LHSYNC_HEADSETS_FRAME_LHSIGHT_H
 
-/* Writes lines to stdout until XRService or its buffers change; returns the exit status. */
-int lhsight_main(unsigned cameras);
+/* Writes lines to stdout until XRService or its buffers change; returns the exit status. Reads the cameras in the mask
+ * cameras; backups[k]: the camera read instead of camera k when camera k delivers another camera's image, -1 for none.
+ * Once it has compared the cameras it reads, before its first F line, it writes "U <cameras read>" ("0,2"). */
+int lhsight_main(unsigned cameras, const int backups[4]);
 
 #endif
