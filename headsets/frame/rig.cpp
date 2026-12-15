@@ -96,10 +96,25 @@ bool Parse(const JVal &root, CameraRig &rig, RigTraits &traits, std::string *err
     if (error) *error = "no camera in xrservice.cameras with kb intrinsics and extrinsics";
     return false;
   }
-  int up = 0;
-  for (auto &cam : rig.cams) up += cam.valid && cam.R.m[1][2] > kUpward;
-  if (up)
-    for (auto &cam : rig.cams) cam.use = cam.valid && cam.R.m[1][2] > kUpward;
+  // The cameras the headset part reads ("use", camera numbers: it reads a backup camera when one delivers another's
+  // image); without them the cameras that look up.
+  bool listed[lhsync::kMaxCam] = {};
+  int nlisted = 0;
+  if (const JVal *use = root.get("use"); use && use->t == JVal::Arr)
+    for (auto &v : use->a) {
+      double c = v.num(-1);
+      if (!(c >= 0 && c < lhsync::kMaxCam) || c != (int)c) continue;
+      int i = (int)c;
+      if (rig.cams[i].valid && !listed[i]) listed[i] = true, nlisted++;
+    }
+  if (nlisted) {
+    for (int i = 0; i < lhsync::kMaxCam; i++) rig.cams[i].use = listed[i];
+  } else {
+    int up = 0;
+    for (auto &cam : rig.cams) up += cam.valid && cam.R.m[1][2] > kUpward;
+    if (up)
+      for (auto &cam : rig.cams) cam.use = cam.valid && cam.R.m[1][2] > kUpward;
+  }
   rig.model = "Steam Frame";
   traits = RigTraits();
   traits.exact_time = true;

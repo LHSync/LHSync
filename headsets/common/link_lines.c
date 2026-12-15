@@ -47,6 +47,20 @@ int ll_stray(char *b, size_t n, const char *capture_name, const char *text, size
 
 int ll_is_record(const char *ln, size_t len) { return len >= 2 && ln[0] && strchr("FTIWE", ln[0]) && ln[1] == ' '; }
 
+int ll_parse_use(const char *ln, size_t len, char *out, size_t n) {
+  if (len && ln[len - 1] == '\n') len--;
+  if (len < 3 || ln[0] != 'U' || ln[1] != ' ' || len - 2 >= n) return 0;
+  const char *s = ln + 2;
+  size_t m = len - 2;
+  for (size_t i = 0; i < m; i++) {
+    int digit = s[i] >= '0' && s[i] <= '9';
+    if (!digit && (s[i] != ',' || i == 0 || i + 1 == m || s[i - 1] == ',')) return 0;
+  }
+  memcpy(out, s, m);
+  out[m] = 0;
+  return 1;
+}
+
 int ll_parse_ping(const char *line, unsigned *seq, long long *pc_ns) {
   return sscanf(line, "P %u %lld", seq, pc_ns) == 2;
 }
