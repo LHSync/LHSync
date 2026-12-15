@@ -44,6 +44,10 @@ int ll_stray(char *b, size_t n, const char *capture_name, const char *text, size
 /* 1 when the reader line ln (len bytes, '\n' included) is one of its records: "F ", "T ", "I ", "W " or "E ". */
 int ll_is_record(const char *ln, size_t len);
 
+/* Parses the reader line "U <cameras>" (ln, len bytes, '\n' included): camera numbers separated by commas ("0,2"), to
+ * out (n bytes). Returns 1 on success. lhsyncd keeps it; it does not go on the link. */
+int ll_parse_use(const char *ln, size_t len, char *out, size_t n);
+
 /* Parses "P <seq> <pc_ns>". Returns 1 on success. */
 int ll_parse_ping(const char *line, unsigned *seq, long long *pc_ns);
 

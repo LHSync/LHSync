@@ -21,6 +21,7 @@
 
 #include "blobs.h"
 #include "lhsight.h"
+#include "twin_cams.h"
 
 #define NCAM 4    // XRService's tracking cameras; its indices are the calibration's cameras
 #define NBUF 16   // buffers per camera ring read with VIDIOC_QUERYBUF
@@ -62,6 +63,10 @@ static u64 scan_ns;
 static double lag_sum;
 static u32 lag_n;
 static clockid_t ts_clock = -1;  // clock of the V4L2 timestamps
+static unsigned reading;         // cameras read
+static int backup[NCAM];         // camera read instead of a camera that delivers another's image, -1 for none
+static struct tw_state tw;       // the cameras read at the start, compared (twin_cams.h)
+static int settled;              // compared: frames go out
 
 static void out(const char *fmt, ...) {
   char b[2600];
@@ -323,8 +328,62 @@ static int torn(struct cam *c, int i, const struct v4l2_buffer *b) {
   return 1;
 }
 
+// Marks the frames now in a camera's buffers as read: a camera read from later on starts with its next frame, not with
+// frames up to its whole ring old (the frame clock is picked by the age of the first frame).
+static void mark_read(struct cam *c) {
+  struct v4l2_buffer b;
+  struct v4l2_plane pl[VIDEO_MAX_PLANES];
+  for (int i = 0; i < c->nb; i++)
+    if (!querybuf(c, i, &b, pl)) c->seq[i] = b.sequence;
+}
+
+// "0, 2" for cameras 0 and 2 with sep ", ".
+static void list_cameras(char *s, size_t n, unsigned mask, const char *sep) {
+  size_t L = 0;
+  s[0] = 0;
+  for (int k = 0; k < NCAM && L < n; k++)
+    if (mask >> k & 1) L += snprintf(s + L, n - L, "%s%d", L ? sep : "", k);
+}
+
+// Once the cameras read are compared: a camera that delivers another's image (a driver handing one sensor's image to two
+// video nodes) is left out and its backup read instead; "U <cameras>" tells lhsyncd the cameras read.
+static void settle(void) {
+  int of[TW_MAXCAM];
+  if (!tw_settled(&tw, reading, of)) return;
+  settled = 1;
+  unsigned was = reading;
+  for (int k = 0; k < NCAM; k++) {
+    if (!(was >> k & 1) || of[k] < 0) continue;
+    reading &= ~(1u << k);
+    int r = backup[k];
+    char instead[96] = "";
+    if (r >= 0 && r < NCAM && !(reading >> r & 1)) {
+      mark_read(&C[r]);
+      reading |= 1u << r;
+      snprintf(instead, sizeof instead, ", camera %d (%s) read instead", r, C[r].dev);
+    }
+    out("W %s (camera %d) delivers the image of %s (camera %d): camera %d left out%s", C[k].dev, k, C[of[k]].dev, of[k],
+        k, instead);
+  }
+  char u[40], rd[40];
+  list_cameras(u, sizeof u, reading, ",");
+  list_cameras(rd, sizeof rd, reading, ", ");
+  out("U %s", u);
+  out("I lhsight: reading cameras %s, short frames only", rd);
+}
+
 static void frame(int k, int i, const struct v4l2_buffer *b) {
   struct cam *c = &C[k];
+  if (!settled) {  // no frame goes out before the cameras are compared
+    size_t used = b->m.planes[0].bytesused && b->m.planes[0].bytesused < c->len[i] ? b->m.planes[0].bytesused : c->len[i];
+    cpu_access(c->fd[i], 0);
+    unsigned long long fp = tw_fingerprint(c->map[i], used);
+    cpu_access(c->fd[i], 1);
+    if (!torn(c, i, b))
+      tw_add(&tw, reading, k, (unsigned long long)b->timestamp.tv_sec * 1000000ull + b->timestamp.tv_usec, fp);
+    settle();
+    return;
+  }
   double ts = b->timestamp.tv_sec + b->timestamp.tv_usec / 1e6;
   if (ts_clock < 0) pick_clock(ts);
   double cnow = now_s(ts_clock), mnow = now_s(CLOCK_MONOTONIC);
@@ -401,8 +460,10 @@ static double due(const struct cam *c, double t) {
   return d > c->polled + 0.001 ? d : c->polled + 0.001;
 }
 
-int lhsight_main(unsigned cameras) {
+int lhsight_main(unsigned cameras, const int backups[NCAM]) {
   if (!(cameras & ((1u << NCAM) - 1))) cameras = (1u << NCAM) - 1;
+  reading = cameras & ((1u << NCAM) - 1);
+  for (int k = 0; k < NCAM; k++) backup[k] = backups ? backups[k] : -1;
   pid_t xr = xrservice_pid();
   if (!xr) { out("E XRService (the headset's tracking) is not running"); return 2; }
   if (camera_nodes(xr) != NCAM) { out("E XRService's log does not name the video nodes of its %d cameras", NCAM); return 2; }
@@ -429,16 +490,14 @@ int lhsight_main(unsigned cameras) {
   out("I lhsight: XRService %d, cameras %s", (int)xr, desc);
   {
     char rd[40];
-    int n = 0;
-    for (int k = 0; k < NCAM; k++)
-      if (cameras >> k & 1) n += snprintf(rd + n, sizeof rd - n, "%s%d", n ? ", " : "", k);
-    out("I lhsight: reading cameras %s, short frames only", rd);
+    list_cameras(rd, sizeof rd, reading, ", ");
+    out("I lhsight: comparing cameras %s before sending frames", rd);
   }
   double next_beat = now_s(CLOCK_MONOTONIC) + 1;
   for (;;) {
     double t = now_s(CLOCK_MONOTONIC), wake = t + 0.02;
     for (int k = 0; k < NCAM; k++) {
-      if (!(cameras >> k & 1)) continue;
+      if (!(reading >> k & 1)) continue;
       struct cam *c = &C[k];
       if (t >= due(c, t)) {
         poll_camera(k);

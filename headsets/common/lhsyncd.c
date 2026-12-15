@@ -134,13 +134,14 @@ static void device_info(void) {
   ident.codename = codename;
 }
 
-static int send_hello(struct client *c) {
-  char h[640];
-  int n = ll_hello(h, sizeof h, &ident);
-  if (n < 0 || cl_queue(c, h, (size_t)n)) return -1;
-  char *buf = NULL, name[256] = "";
+static char cameras_read[64]; /* the reader's last "U" line, "" before one */
+
+/* The "C" line and its payload, or an "E" line when there is no calibration. */
+static int send_calibration(struct client *c) {
+  char h[300], *buf = NULL, name[256] = "";
   size_t got = 0;
-  if (hs_calibration(&buf, &got, name, sizeof name)) {
+  int n;
+  if (hs_calibration(&buf, &got, name, sizeof name, cameras_read[0] ? cameras_read : NULL)) {
     n = ll_message(h, sizeof h, 'E', name);
     return n < 0 ? -1 : cl_queue(c, h, (size_t)n);
   }
@@ -148,6 +149,13 @@ static int send_hello(struct client *c) {
   int r = n < 0 || cl_queue(c, h, (size_t)n) || cl_queue(c, buf, got);
   free(buf);
   return r ? -1 : 0;
+}
+
+static int send_hello(struct client *c) {
+  char h[640];
+  int n = ll_hello(h, sizeof h, &ident);
+  if (n < 0 || cl_queue(c, h, (size_t)n)) return -1;
+  return send_calibration(c);
 }
 
 /* ---------------------------------------------------------------- subnets and peers */
@@ -268,7 +276,8 @@ static void reap(void) {
   }
 }
 
-/* Reader output to the clients, whole lines. A line that is not a reader record goes out as "E <name>: <text>". */
+/* Reader output to the clients, whole lines. A line that is not a reader record goes out as "E <name>: <text>". A "U"
+ * line naming other cameras than the last one sends every client the calibration again, with the cameras read. */
 static void pump(void) {
   for (;;) {
     ssize_t n = read(child_fd, cbuf + clen, sizeof cbuf - clen - 1);
@@ -279,7 +288,18 @@ static void pump(void) {
       if (cbuf[i] != '\n') continue;
       char *ln = cbuf + s;
       size_t len = i - s + 1;
-      if (ll_is_record(ln, len)) {
+      char use[sizeof cameras_read];
+      if (ll_parse_use(ln, len, use, sizeof use)) {
+        if (strcmp(use, cameras_read)) {
+          memcpy(cameras_read, use, sizeof cameras_read);
+          logi("cameras read: %s, calibration sent again", use);
+          for (int c = 0; c < ncl; c++)
+            if (send_calibration(&cl[c])) {
+              logi("client %d: more than %d bytes queued, disconnected", c, OUTCAP);
+              cl_close(c--);
+            }
+        }
+      } else if (ll_is_record(ln, len)) {
         if (ln[0] == 'F') failures = 0;
         broadcast(ln, len);
       } else if (len > 1) {
