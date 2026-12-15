@@ -251,7 +251,7 @@ TEST_CASE("no device") {
   SetupModel s = r.Snapshot();
   CHECK(s.adb_found);
   CHECK(s.devices.empty());
-  CHECK(Shows(s, "Connect the headset with a USB cable"));
+  CHECK(Shows(s, "Connect the headset over USB or network adb"));
   CHECK(env.Count("devices -l") >= 2);  // the device poll repeats
 }
 
@@ -279,7 +279,7 @@ TEST_CASE("unauthorized device") {
   SetupModel s = r.Snapshot();
   CHECK_FALSE(s.devices[0].authorized);
   CHECK(Shows(s, "Allow USB debugging in the headset"));
-  CHECK_FALSE(Shows(s, "Connect the headset with a USB cable"));
+  CHECK_FALSE(Shows(s, "Connect the headset over USB or network adb"));
   CHECK(env.Count("getprop") == 0);
   CHECK(env.Count("su -c") == 0);
 }
@@ -574,7 +574,7 @@ TEST_CASE("a module of the modules folder serves its headset and installs its ow
   CHECK(Shows(s, "Needs root."));
   CHECK_FALSE(Shows(s, "No module for this headset"));
   // The headset of the added module leaves the other module's row at its hint.
-  CHECK(Shows(s, "Connect the headset with a USB cable"));
+  CHECK(Shows(s, "Connect the headset over USB or network adb"));
 }
 
 TEST_CASE("folders of the modules folder that are no module are listed with the reason") {

@@ -325,14 +325,14 @@ TEST_CASE("modules: an added module with a note, a folder that is no module, sta
   REQUIRE(disc);
   CHECK(disc->color == Rgb(0xFCE100));
   // The headset of the added module is connected: LHSync's root module row shows its hint.
-  CHECK(FindTextAt(rc, "Connect the headset with a USB cable", 1200, 199));
+  CHECK(FindTextAt(rc, "Connect the headset over USB or network adb", 1200, 199));
   CHECK(HasCard(rc, 390 + 72 + 30));
 
   struct Case {
     const char *sample, *text, *button;
   };
   const Case cases[] = {
-      {"modules_no_headset", "Connect the headset with a USB cable", nullptr},
+      {"modules_no_headset", "Connect the headset over USB or network adb", nullptr},
       {"modules_usb_debugging_refused", "Allow USB debugging in the headset", nullptr},
       {"modules_root_refused", "Allow root access for Shell in Magisk", nullptr},
       {"modules_installing", "Installing", nullptr},
