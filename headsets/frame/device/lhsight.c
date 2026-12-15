@@ -1,0 +1,462 @@
+// lhsight (Steam Frame): bright-spot reader of the four tracking cameras, run by lhsyncd in a child process.
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/dma-buf.h>
+#include <linux/videodev2.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "blobs.h"
+#include "lhsight.h"
+
+#define NCAM 4    // XRService's tracking cameras; its indices are the calibration's cameras
+#define NBUF 16   // buffers per camera ring read with VIDIOC_QUERYBUF
+#define THR 64    // lowest threshold of the dim pass
+#define QUIET 0.006     // s: a camera's next frame comes 8.4 ms after a long frame, 21.6 ms after a short one
+#define STALLED 0.25    // s without a frame: the cameras are paused (headset off); polled every 20 ms
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+#define NPITCH 8           // candidate row pitches per camera
+#define PITCH_VOTES 3      // consecutive frames that pick the same pitch settle it
+#define PITCH_PATIENCE 300 // frames without a settled pitch before a warning (about 5 s)
+
+struct cam {
+  char dev[64];
+  int vfd, w, h, nb;
+  int stride;                 // row pitch of the luma, 0 until settled (pick_pitch)
+  int bpl;                    // V4L2's bytesperline
+  int pitch[NPITCH], npitch;  // candidate pitches
+  int vote, votes;            // the pitch the last clear frames picked, consecutive picks
+  u32 tries;                  // frames looked at for the pitch
+  int xfd[NBUF];  // XRService's fd numbers
+  int fd[NBUF];   // the same buffers in this process
+  u8 *map[NBUF];
+  size_t len[NBUF];
+  unsigned seq[NBUF];
+  u32 k;          // frames seen
+  int m1, m2;     // the previous two means
+  double last, prev, prev2;  // times the last three frames were found (CLOCK_MONOTONIC s)
+  double polled;             // time of the last poll
+};
+static struct cam C[NCAM];
+static struct bl_bufs bb;
+static u32 nscan, ntorn, npoll;
+static u64 scan_ns;
+static double lag_sum;
+static u32 lag_n;
+static clockid_t ts_clock = -1;  // clock of the V4L2 timestamps
+
+static void out(const char *fmt, ...) {
+  char b[2600];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(b, sizeof b - 1, fmt, ap);
+  va_end(ap);
+  if (n < 0) return;
+  if (n > (int)sizeof b - 2) n = sizeof b - 2;
+  b[n++] = '\n';
+  for (int o = 0; o < n;) {
+    ssize_t w = write(1, b + o, n - o);
+    if (w <= 0) {
+      if (errno == EINTR) continue;
+      _exit(1);  // lhsyncd closed the pipe
+    }
+    o += w;
+  }
+}
+
+static double now_s(clockid_t c) {
+  struct timespec t;
+  clock_gettime(c, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static u64 now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (u64)t.tv_sec * 1000000000ull + t.tv_nsec;
+}
+
+// ---------------------------------------------------------------- XRService's cameras
+static pid_t xrservice_pid(void) {
+  DIR *d = opendir("/proc");
+  if (!d) return 0;
+  struct dirent *e;
+  pid_t found = 0;
+  while (!found && (e = readdir(d))) {
+    if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+    char p[300], cmd[512];
+    snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name);
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) continue;
+    ssize_t n = read(fd, cmd, sizeof cmd - 1);
+    close(fd);
+    if (n <= 0) continue;
+    cmd[n] = 0;
+    const char *base = strrchr(cmd, '/') ? strrchr(cmd, '/') + 1 : cmd;
+    if (!strcmp(base, "XRService")) found = atoi(e->d_name);
+  }
+  closedir(d);
+  return found;
+}
+
+// The video node of each camera index, from XRService's log (the last start's lines): "TrackingCameraInit: index: 0.
+static int camera_nodes(pid_t xr) {
+  char dir[64], log[512] = "";
+  snprintf(dir, sizeof dir, "/proc/%d/fd", xr);
+  DIR *d = opendir(dir);
+  if (!d) return 0;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    char p[400], l[512];
+    snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+    ssize_t n = readlink(p, l, sizeof l - 1);
+    if (n <= 0) continue;
+    l[n] = 0;
+    if (strstr(l, "/XRService-") && n > 4 && !strcmp(l + n - 4, ".log")) {
+      snprintf(log, sizeof log, "%s", l);
+      break;
+    }
+  }
+  closedir(d);
+  FILE *f = log[0] ? fopen(log, "r") : NULL;
+  if (!f) return 0;
+  char line[1024];
+  int found = 0;
+  while (fgets(line, sizeof line, f)) {
+    const char *s = strstr(line, "TrackingCameraInit: index: ");
+    int i;
+    char dev[64];
+    if (!s || sscanf(s, "TrackingCameraInit: index: %d. video device: %63[^. \n]", &i, dev) != 2 || i < 0 || i >= NCAM) continue;
+    if (!C[i].dev[0]) found++;
+    snprintf(C[i].dev, sizeof C[i].dev, "%s", dev);
+  }
+  fclose(f);
+  return found;
+}
+
+static int querybuf(struct cam *c, int i, struct v4l2_buffer *b, struct v4l2_plane *pl) {
+  memset(b, 0, sizeof *b);
+  memset(pl, 0, VIDEO_MAX_PLANES * sizeof *pl);
+  b->type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+  b->index = i;
+  b->m.planes = pl;
+  b->length = VIDEO_MAX_PLANES;
+  return ioctl(c->vfd, VIDIOC_QUERYBUF, b);
+}
+
+static void add_pitch(struct cam *c, size_t s, size_t len) {
+  if (s < (size_t)c->w || s * (c->h - 1) + c->w > len || c->npitch == NPITCH) return;
+  for (int i = 0; i < c->npitch; i++)
+    if (c->pitch[i] == (int)s) return;
+  c->pitch[c->npitch++] = (int)s;
+}
+
+static int open_camera(struct cam *c) {
+  c->vfd = open(c->dev, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+  if (c->vfd < 0) { out("E cannot open %s: %s", c->dev, strerror(errno)); return -1; }
+  struct v4l2_format f = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE};
+  if (ioctl(c->vfd, VIDIOC_G_FMT, &f)) { out("E %s: VIDIOC_G_FMT: %s", c->dev, strerror(errno)); return -1; }
+  c->w = f.fmt.pix_mp.width;
+  c->h = f.fmt.pix_mp.height;
+  c->bpl = f.fmt.pix_mp.plane_fmt[0].bytesperline;
+  if (c->w % 16 || c->h % 16 || c->w > 2048 || c->h > 2048) { out("E %s: unexpected size %dx%d", c->dev, c->w, c->h); return -1; }
+  size_t len = 0;
+  for (c->nb = 0; c->nb < NBUF; c->nb++) {
+    struct v4l2_buffer b;
+    struct v4l2_plane pl[VIDEO_MAX_PLANES];
+    if (querybuf(c, c->nb, &b, pl)) break;
+    if (b.memory != V4L2_MEMORY_DMABUF) { out("E %s: the buffers are not dmabufs", c->dev); return -1; }
+    c->xfd[c->nb] = pl[0].m.fd;
+    c->len[c->nb] = pl[0].length;
+    c->seq[c->nb] = b.sequence;
+    if (!len || pl[0].length < len) len = pl[0].length;
+  }
+  if (!c->nb) { out("E %s: no buffers (XRService not streaming)", c->dev); return -1; }
+  // Candidate row pitches: V4L2's bytesperline; the buffer size over 1.5 x height (NV12) and over height; the width
+  // aligned up to 32, 64, 128 and 256 bytes.
+  c->npitch = 0;
+  if (c->bpl > 0) add_pitch(c, (size_t)c->bpl, len);
+  if (len % ((size_t)c->h * 3 / 2) == 0) add_pitch(c, len / ((size_t)c->h * 3 / 2), len);
+  if (len % (size_t)c->h == 0) add_pitch(c, len / (size_t)c->h, len);
+  for (size_t a = 32; a <= 256; a *= 2) add_pitch(c, ((size_t)c->w + a - 1) / a * a, len);
+  if (!c->npitch) { out("E %s: buffers of %zu bytes are too small for %dx%d", c->dev, len, c->w, c->h); return -1; }
+  c->stride = c->npitch == 1 ? c->pitch[0] : 0;
+  c->vote = -1;
+  return 0;
+}
+
+// XRService's buffers in camera order, from the lhsync_frame driver ($XDG_RUNTIME_DIR/lhsync/xrfds.sock).
+static int borrow(pid_t xr) {
+  int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  const char *rt = getenv("XDG_RUNTIME_DIR");
+  snprintf(a.sun_path, sizeof a.sun_path, "%s/lhsync/xrfds.sock", rt ? rt : "/run/user/1000");
+  if (connect(s, (struct sockaddr *)&a, sizeof a)) {
+    out("E the lhsync_frame SteamVR driver does not answer on %s (%s)", a.sun_path, strerror(errno));
+    close(s);
+    return -1;
+  }
+  char req[1024];
+  int n = snprintf(req, sizeof req, "G"), want = 0;
+  for (int k = 0; k < NCAM; k++)
+    for (int i = 0; i < C[k].nb; i++) n += snprintf(req + n, sizeof req - n, " %d", C[k].xfd[i]), want++;
+  req[n++] = '\n';
+  if (send(s, req, n, MSG_NOSIGNAL) != n) { close(s); out("E the lhsync_frame driver closed the connection"); return -1; }
+  char txt[256] = "";
+  char ctl[CMSG_SPACE(sizeof(int) * NCAM * NBUF)];
+  struct iovec io = {txt, sizeof txt - 1};
+  struct msghdr m = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl};
+  struct pollfd pf = {s, POLLIN, 0};
+  ssize_t r = poll(&pf, 1, 3000) == 1 ? recvmsg(s, &m, MSG_CMSG_CLOEXEC) : -1;
+  close(s);
+  if (r <= 0) { out("E no answer from the lhsync_frame driver within 3 s"); return -1; }
+  txt[r] = 0;
+  int pid = 0, got = 0;
+  if (sscanf(txt, "OK %d %d", &pid, &got) != 2) { out("E driver: %s", txt[0] == 'E' ? txt + 2 : txt); return -1; }
+  struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+  int nfd = h && h->cmsg_type == SCM_RIGHTS ? (int)((h->cmsg_len - CMSG_LEN(0)) / sizeof(int)) : 0;
+  int fds[NCAM * NBUF];
+  if (nfd > 0) memcpy(fds, CMSG_DATA(h), sizeof(int) * (nfd < NCAM * NBUF ? nfd : NCAM * NBUF));
+  if (pid != xr || got != want || nfd != want) {
+    for (int i = 0; i < nfd && i < NCAM * NBUF; i++) close(fds[i]);
+    out("E the driver lent %d of %d buffers of XRService %d (requested from %d)", nfd, want, pid, (int)xr);
+    return -1;
+  }
+  int j = 0;
+  for (int k = 0; k < NCAM; k++)
+    for (int i = 0; i < C[k].nb; i++, j++) {
+      C[k].fd[i] = fds[j];
+      C[k].map[i] = mmap(NULL, C[k].len[i], PROT_READ, MAP_SHARED, fds[j], 0);
+      if (C[k].map[i] == MAP_FAILED) { out("E mmap %s buffer %d: %s", C[k].dev, i, strerror(errno)); return -1; }
+    }
+  return 0;
+}
+
+// ---------------------------------------------------------------- frames
+static void cpu_access(int fd, int end) {  // cache maintenance around CPU reads of a buffer the camera writes
+  struct dma_buf_sync s = {.flags = DMA_BUF_SYNC_READ | (end ? DMA_BUF_SYNC_END : DMA_BUF_SYNC_START)};
+  ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
+}
+
+static int smean(const struct cam *c, const u8 *p) {
+  u32 n = (u32)(c->w * c->h), step = n / 4096, s = 0, k = 0;
+  for (u32 o = step / 2; o < n; o += step) { s += p[(o / c->w) * c->stride + o % c->w]; k++; }
+  return (int)(s * 10 / k);  // mean x 10
+}
+
+// The clock of the V4L2 timestamps (the buffers state MONOTONIC; measured: MONOTONIC_RAW): the one the newest frame is
+// 0-200 ms behind.
+static void pick_clock(double ts) {
+  double raw = now_s(CLOCK_MONOTONIC_RAW) - ts, mono = now_s(CLOCK_MONOTONIC) - ts;
+  ts_clock = raw >= 0 && raw < 0.2 ? CLOCK_MONOTONIC_RAW : CLOCK_MONOTONIC;
+  out("I frame timestamps: CLOCK_%s (%.1f ms behind it, %.1f ms behind the other)",
+      ts_clock == CLOCK_MONOTONIC_RAW ? "MONOTONIC_RAW" : "MONOTONIC", (ts_clock == CLOCK_MONOTONIC_RAW ? raw : mono) * 1e3,
+      (ts_clock == CLOCK_MONOTONIC_RAW ? mono : raw) * 1e3);
+}
+
+// Mean |difference| between each sampled row and the next at row pitch s, over the first rows.
+static double row_step(const struct cam *c, const u8 *p, int s, int rows) {
+  u32 sum = 0, n = 0;
+  for (int y = 0; y + 1 < rows; y += 4)
+    for (int x = 0; x < c->w; x += 4) {
+      int d = p[(size_t)y * s + x] - p[(size_t)(y + 1) * s + x];
+      sum += (u32)(d < 0 ? -d : d);
+      n++;
+    }
+  return n ? (double)sum / n : 0;
+}
+
+// The candidate pitch with the smallest row step when the second smallest is at least 1.3 x and 2 more; -1 otherwise.
+static int pick_pitch(const struct cam *c, const u8 *p, char *why, size_t n) {
+  int lo = c->pitch[0], hi = c->pitch[0];
+  for (int i = 1; i < c->npitch; i++) {
+    if (c->pitch[i] < lo) lo = c->pitch[i];
+    if (c->pitch[i] > hi) hi = c->pitch[i];
+  }
+  int rows = (int)((long)(c->h - 1) * lo / hi), best = -1, L = 0;
+  double d[NPITCH], second = 0;
+  for (int i = 0; i < c->npitch; i++) {
+    d[i] = row_step(c, p, c->pitch[i], rows);
+    L += snprintf(why + L, n - L, "%s%d: %.1f", i ? ", " : "", c->pitch[i], d[i]);
+    if (best < 0 || d[i] < d[best]) best = i;
+  }
+  for (int i = 0, first = 1; i < c->npitch; i++)
+    if (i != best && (first || d[i] < second)) second = d[i], first = 0;
+  return second >= 1.3 * d[best] && second - d[best] >= 2 ? best : -1;
+}
+
+// Counts a frame's pick: PITCH_VOTES consecutive frames picking the same pitch settle it.
+static void count_pitch(struct cam *c, int v, const char *why) {
+  if (++c->tries == PITCH_PATIENCE)
+    out("W %s: row pitch not settled after %d frames: V4L2 says %d, row steps %s", c->dev, PITCH_PATIENCE, c->bpl, why);
+  if (v < 0) return;
+  if (v != c->vote) c->vote = v, c->votes = 0;
+  if (++c->votes < PITCH_VOTES) return;
+  c->stride = c->pitch[v];
+  out("I %s: rows %d bytes apart, V4L2 says %d (row steps %s)", c->dev, c->stride, c->bpl, why);
+}
+
+// 1 when XRService queued the buffer again during the read, or its sequence changed: the read may be torn.
+static int torn(struct cam *c, int i, const struct v4l2_buffer *b) {
+  struct v4l2_buffer b2;
+  struct v4l2_plane pl[VIDEO_MAX_PLANES];
+  if (!querybuf(c, i, &b2, pl) && !(b2.flags & V4L2_BUF_FLAG_QUEUED) && b2.sequence == b->sequence) return 0;
+  ntorn++;
+  return 1;
+}
+
+static void frame(int k, int i, const struct v4l2_buffer *b) {
+  struct cam *c = &C[k];
+  double ts = b->timestamp.tv_sec + b->timestamp.tv_usec / 1e6;
+  if (ts_clock < 0) pick_clock(ts);
+  double cnow = now_s(ts_clock), mnow = now_s(CLOCK_MONOTONIC);
+  u64 t_us = (u64)((ts + (mnow - cnow)) * 1e6);
+  lag_sum += cnow - ts;
+  lag_n++;
+  cpu_access(c->fd[i], 0);
+  const u8 *p = c->map[i];
+  if (!c->stride) {  // pitch not settled: the frame only votes
+    char why[200];
+    int v = pick_pitch(c, p, why, sizeof why);
+    cpu_access(c->fd[i], 1);
+    if (!torn(c, i, b)) count_pitch(c, v, why);
+    return;
+  }
+  int mean = smean(c, p);
+  u32 kk = c->k++;
+  int hi = c->m1 > c->m2 ? c->m1 : c->m2;
+  c->m2 = c->m1;
+  c->m1 = mean;
+  int is_short = kk >= 2 && mean * 10 < hi * 6;
+  if (!is_short) {  // long frames are not sent
+    cpu_access(c->fd[i], 1);
+    return;
+  }
+  u64 t0 = now_ns();
+  for (int y = 0; y < c->h; y++) memcpy(bb.scratch + (size_t)y * c->w, p + (size_t)y * c->stride, c->w);
+  cpu_access(c->fd[i], 1);
+  if (torn(c, i, b)) return;
+  char line[2400];
+  int L = snprintf(line, sizeof line, "F %d %u %llu %d", k, b->sequence, (unsigned long long)t_us, mean);
+  {
+    struct bl_out o;
+    int nbl = bl_scan(&bb, c->w, c->h, mean, THR, &o);
+    L += snprintf(line + L, sizeof line - L, " %d", nbl);
+    for (int e = 0; e < nbl && L < (int)sizeof line - 40; e++)
+      L += snprintf(line + L, sizeof line - L, " %llu %llu %u %d", o.sx[e] / o.np[e], o.sy[e] / o.np[e], o.np[e], o.pk[e]);
+    scan_ns += now_ns() - t0;
+    nscan++;
+  }
+  out("%.*s", L, line);
+}
+
+static void poll_camera(int k) {
+  struct cam *c = &C[k];
+  npoll++;
+  int idx[NBUF], n = 0;
+  struct v4l2_buffer b[NBUF];
+  struct v4l2_plane pl[NBUF][VIDEO_MAX_PLANES];
+  for (int i = 0; i < c->nb; i++) {
+    if (querybuf(c, i, &b[i], pl[i])) { out("W %s: VIDIOC_QUERYBUF: %s", c->dev, strerror(errno)); exit(4); }
+    if (pl[i][0].m.fd != c->xfd[i]) { out("W %s: XRService replaced its buffers", c->dev); exit(4); }
+    // A new frame: not queued, and a sequence number other than the last one read.
+    if (!(b[i].flags & V4L2_BUF_FLAG_QUEUED) && b[i].sequence != c->seq[i]) idx[n++] = i;
+  }
+  for (int a = 1; a < n; a++)  // oldest first
+    for (int j = a; j > 0 && b[idx[j]].sequence < b[idx[j - 1]].sequence; j--) { int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; }
+  for (int j = 0; j < n; j++) {
+    c->seq[idx[j]] = b[idx[j]].sequence;
+    frame(k, idx[j], &b[idx[j]]);
+  }
+  if (n) {
+    c->prev2 = c->prev;
+    c->prev = c->last;
+    c->last = now_s(CLOCK_MONOTONIC);
+  }
+}
+
+// Next poll time of a camera: every 1 ms from 1.5 ms before the gap before the last one has passed again (gaps
+// alternate, 8.4 and 21.6 ms), else from QUIET after the last frame; every 20 ms while paused.
+static double due(const struct cam *c, double t) {
+  if (!c->last || t - c->last > STALLED) return c->polled + 0.02;
+  double gap = c->prev2 ? c->prev - c->prev2 : 0, d = c->last + (gap > QUIET + 0.0015 && gap < 0.1 ? gap - 0.0015 : QUIET);
+  return d > c->polled + 0.001 ? d : c->polled + 0.001;
+}
+
+int lhsight_main(unsigned cameras) {
+  if (!(cameras & ((1u << NCAM) - 1))) cameras = (1u << NCAM) - 1;
+  pid_t xr = xrservice_pid();
+  if (!xr) { out("E XRService (the headset's tracking) is not running"); return 2; }
+  if (camera_nodes(xr) != NCAM) { out("E XRService's log does not name the video nodes of its %d cameras", NCAM); return 2; }
+  int maxw = 0, maxh = 0;
+  for (int k = 0; k < NCAM; k++) {
+    if (open_camera(&C[k])) return 2;
+    if (C[k].w > maxw) maxw = C[k].w;
+    if (C[k].h > maxh) maxh = C[k].h;
+  }
+  if (borrow(xr)) return 2;
+  int pidfd = (int)syscall(SYS_pidfd_open, xr, 0);
+  int ncell = (maxw / 16) * (maxh / 16);
+  bb.scratch = aligned_alloc(64, (size_t)maxw * maxh);
+  bb.cells = malloc((size_t)ncell * sizeof *bb.cells);
+  bb.lab = malloc((size_t)ncell * sizeof *bb.lab);
+  bb.hot = malloc((size_t)ncell);
+  bb.hot_cap = ncell;
+  if (!bb.scratch || !bb.cells || !bb.lab || !bb.hot) { out("E out of memory"); return 2; }
+  char desc[400];
+  int L = 0;
+  for (int k = 0; k < NCAM; k++)
+    L += snprintf(desc + L, sizeof desc - L, "%s%d %s %dx%d bpl %d %zu B x%d", k ? ", " : "", k, C[k].dev, C[k].w, C[k].h,
+                  C[k].bpl, C[k].len[0], C[k].nb);
+  out("I lhsight: XRService %d, cameras %s", (int)xr, desc);
+  {
+    char rd[40];
+    int n = 0;
+    for (int k = 0; k < NCAM; k++)
+      if (cameras >> k & 1) n += snprintf(rd + n, sizeof rd - n, "%s%d", n ? ", " : "", k);
+    out("I lhsight: reading cameras %s, short frames only", rd);
+  }
+  double next_beat = now_s(CLOCK_MONOTONIC) + 1;
+  for (;;) {
+    double t = now_s(CLOCK_MONOTONIC), wake = t + 0.02;
+    for (int k = 0; k < NCAM; k++) {
+      if (!(cameras >> k & 1)) continue;
+      struct cam *c = &C[k];
+      if (t >= due(c, t)) {
+        poll_camera(k);
+        c->polled = t = now_s(CLOCK_MONOTONIC);
+      }
+      double d = due(c, t);
+      if (d < wake) wake = d;
+    }
+    t = now_s(CLOCK_MONOTONIC);
+    if (t >= next_beat) {
+      next_beat = t + 1;
+      struct pollfd pf = {pidfd, POLLIN, 0};
+      if (pidfd >= 0 && poll(&pf, 1, 0) == 1) { out("W XRService exited"); return 3; }
+      out("T %llu scans %u scan_us %.0f torn %u polls %u lag_us %.0f", (unsigned long long)(t * 1e6), nscan,
+          nscan ? scan_ns / 1e3 / nscan : 0.0, ntorn, npoll, lag_n ? lag_sum / lag_n * 1e6 : 0.0);
+      lag_sum = 0;
+      lag_n = 0;
+    }
+    if (wake > t) usleep((useconds_t)((wake - t) * 1e6));
+  }
+}

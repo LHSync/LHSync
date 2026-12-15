@@ -1,0 +1,83 @@
+// FakeHeadset: a headset part on loopback that speaks link protocol 1 as headsets/common/lhsyncd.c does.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "platform/net.h"
+
+namespace lhsync {
+namespace fakeheadset {
+
+struct FakeHeadsetConfig {
+  std::string serial = "1WMHH000000001";
+  std::string model;         // "" sends "-" in the discovery reply and no model= field
+  std::string fw = "test", module = "test";
+  std::string part, codename;
+  bool has_peers = false;
+  std::vector<std::string> peers;
+  std::string payload;       // calibration payload sent after the hello; "" sends none
+  std::string payload_name = "test/calibration";
+  bool answer_discovery = true;
+  bool hello = true;
+  std::string state = "idle";
+  uint32_t address = platform::kIpv4Loopback;
+};
+
+class FakeHeadset {
+ public:
+  FakeHeadset() = default;
+  ~FakeHeadset();  // Stop()
+  FakeHeadset(const FakeHeadset &) = delete;
+  FakeHeadset &operator=(const FakeHeadset &) = delete;
+
+  // Binds a TCP listener and a UDP socket on free ports of cfg.address. false: *error holds the reason.
+  bool Start(const FakeHeadsetConfig &cfg, std::string *error = nullptr);
+  void Stop();
+  uint16_t tcp_port() const { return tcp_port_; }
+  uint16_t udp_port() const { return udp_port_; }
+
+  // Headset CLOCK_MONOTONIC in ns at service-clock time pc (s). Default: (pc + 1000) s. Set before Start.
+  void SetClock(std::function<int64_t(double pc)> clock) { clock_ = std::move(clock); }
+  // Lines sent after each connect: (s after the connect, line without '\n'). Set before Start.
+  void SetPlayback(std::vector<std::pair<double, std::string>> lines) { playback_ = std::move(lines); }
+  // One line to the connected client ('\n' added). false when no client is connected.
+  bool Send(const std::string &line);
+  // Ends the current connection.
+  void Drop() { drop_ = true; }
+
+  int connections() const { return connections_; }
+  int pings() const { return pings_; }
+  int discovery_requests() const { return discovery_requests_; }
+  bool connected() const { return connected_; }
+  double connected_at() const { return connected_at_; }  // s, service clock, of the last connect; < 0 none
+  size_t lines_played() const { return played_; }
+
+ private:
+  FakeHeadsetConfig cfg_;
+  platform::TcpListener listener_;
+  platform::UdpSocket udp_;
+  uint16_t tcp_port_ = 0, udp_port_ = 0;
+  std::function<int64_t(double)> clock_;
+  std::vector<std::pair<double, std::string>> playback_;
+  std::thread tcp_thread_, udp_thread_;
+  std::atomic<bool> run_{false}, drop_{false}, connected_{false};
+  std::atomic<int> connections_{0}, pings_{0}, discovery_requests_{0};
+  std::atomic<double> connected_at_{-1};
+  std::atomic<size_t> played_{0};
+  std::mutex write_m_;
+  platform::TcpStream *client_ = nullptr;  // under write_m_
+
+  void UdpLoop();
+  void TcpLoop();
+  void Serve(platform::TcpStream &s);
+  bool Write(platform::TcpStream &s, const std::string &data);
+};
+
+}  // namespace fakeheadset
+}  // namespace lhsync

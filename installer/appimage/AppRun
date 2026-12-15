@@ -1,0 +1,5 @@
+#!/bin/sh
+# Entry point of LHSync-x86_64.AppImage: runs usr/bin/lhsync with the arguments of the AppImage.
+# The payload (SteamVR driver folder, lhsync-monado, headset parts) is in usr/share/lhsync.
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/usr/bin/lhsync" "$@"
