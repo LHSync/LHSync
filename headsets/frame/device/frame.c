@@ -73,8 +73,9 @@ void hs_device_info(char *serial, char *model, char *fw, size_t n) {
   if (f) fclose(f);
 }
 
-/* Both factory files in one JSON object: {"kind": "steam_frame", "xrservice": {...}, "device_config": {...}} */
-int hs_calibration(char **data, size_t *len, char *name, size_t n) {
+/* Both factory files in one JSON object: {"kind": "steam_frame", "xrservice": {...}, "device_config": {...}}, with
+ * "use": [<use>] when the reader named the cameras it reads. */
+int hs_calibration(char **data, size_t *len, char *name, size_t n, const char *use) {
   size_t la = 0, lb = 0;
   char *a = slurp(XRSERVICE_JSON, &la), *b = slurp(DEVICE_JSON, &lb);
   if (!a || !b || !la || !lb) {
@@ -83,7 +84,9 @@ int hs_calibration(char **data, size_t *len, char *name, size_t n) {
     return -1;
   }
   static const char h[] = "{\"kind\": \"steam_frame\", \"xrservice\": ", m[] = ", \"device_config\": ", t[] = "}\n";
-  *len = strlen(h) + la + strlen(m) + lb + strlen(t);
+  char u[96] = "";
+  if (use && use[0]) snprintf(u, sizeof u, ", \"use\": [%s]", use);
+  *len = strlen(h) + la + strlen(m) + lb + strlen(u) + strlen(t);
   char *o = *data = malloc(*len);
   if (!o) {
     free(a), free(b);
@@ -94,25 +97,34 @@ int hs_calibration(char **data, size_t *len, char *name, size_t n) {
   memcpy(o, a, la), o += la;
   memcpy(o, m, strlen(m)), o += strlen(m);
   memcpy(o, b, lb), o += lb;
+  memcpy(o, u, strlen(u)), o += strlen(u);
   memcpy(o, t, strlen(t));
   free(a), free(b);
   snprintf(name, n, "factory/xrservice.json");
   return 0;
 }
 
-/* Cameras that see the base stations: the entries of "cameras" in xrservice.json whose "sourceCamera" starts with
- * "upper" (upper_left, upper_right), by their place. */
-static unsigned upper_cameras(void) {
+/* Cameras that see the base stations: the entries of "cameras" in xrservice.json whose "sourceCamera" is "upper_<side>"
+ * (upper_left, upper_right), by their place. backup[k]: the "slam_<side>" camera of the same side, -1 for none. */
+static unsigned upper_cameras(int backup[4]) {
   size_t len;
-  char *xr = slurp(XRSERVICE_JSON, &len);
-  unsigned mask = 0;
+  char *xr = slurp(XRSERVICE_JSON, &len), src[4][32] = {""};
   const char *s = xr, *q;
   for (int k = 0; s && k < 4 && (s = strstr(s, "\"sourceCamera\"")); k++) {
     s += strlen("\"sourceCamera\"");
     if (!(q = strchr(s, ':')) || !(q = strchr(q, '"'))) break;
-    if (!strncmp(q + 1, "upper", 5)) mask |= 1u << k;
+    const char *e = strchr(q + 1, '"');
+    if (e) snprintf(src[k], sizeof src[k], "%.*s", (int)(e - q - 1), q + 1);
   }
   free(xr);
+  unsigned mask = 0;
+  for (int k = 0; k < 4; k++) {
+    backup[k] = -1;
+    if (strncmp(src[k], "upper_", 6)) continue;
+    mask |= 1u << k;
+    for (int j = 0; j < 4; j++)
+      if (!strncmp(src[j], "slam_", 5) && !strcmp(src[j] + 5, src[k] + 6)) backup[k] = j;
+  }
   return mask;
 }
 
@@ -127,7 +139,9 @@ pid_t hs_capture_start(int out_fd, char *msg, size_t n) {
     dup2(out_fd, 1);
     dup2(out_fd, 2);
     for (int fd = 3; fd < 1024; fd++) close(fd);
-    _exit(lhsight_main(upper_cameras()));
+    int backup[4];
+    unsigned cameras = upper_cameras(backup);
+    _exit(lhsight_main(cameras, backup));
   }
   if (pid < 0) return -1;
   snprintf(msg, n, "lhsight started");

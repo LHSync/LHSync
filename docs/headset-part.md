@@ -38,7 +38,7 @@ Text lines ended by `\n`; fields after the fixed ones are `key=value`; unknown k
 | headset → PC | `QLHS 1 <serial> <tcp port> <model> <idle\|capturing> part=<version> peers=<addresses>` |
 | PC → TCP 47280 | connect; the headset accepts addresses on its own subnets, up to 4 PCs |
 | headset → PC | `H QuestLHSync 1 serial=<serial> model=<model> fw=<firmware> module=v<version> part=<version> codename=<codename>` |
-| headset → PC | `C <len> <name>`, then `<len>` bytes of camera calibration |
+| headset → PC | `C <len> <name>`, then `<len>` bytes of camera calibration; again when the cameras the headset part reads change (the newest one applies) |
 | headset → PC | `F <cam> <seq> <t_us> <mean10> <nblobs> [<x10> <y10> <npx> <peak>]...` per camera frame |
 | headset → PC | `T <stats>`, `I <info>`, `W <warning>`, `E [<code>] <error>` |
 | PC → headset | `P <seq> <pc_ns>` every 0.25 s |

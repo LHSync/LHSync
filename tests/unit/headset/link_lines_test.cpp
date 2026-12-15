@@ -1,4 +1,5 @@
 // Every line lhsyncd sends (headsets/common/link_lines.c). Serials and models are made up.
+#include <cstring>
 #include <string>
 
 #include "headsets/common/link_lines.h"
@@ -99,6 +100,22 @@ TEST_CASE("link lines: reader records") {
   CHECK_FALSE(ll_is_record("Q 1 2 3\n", 8));
   CHECK_FALSE(ll_is_record("Fx\n", 3));
   CHECK_FALSE(ll_is_record("F", 1));
+}
+
+TEST_CASE("link lines: the reader's cameras read") {
+  char u[8];
+  REQUIRE(ll_parse_use("U 0,2\n", 6, u, sizeof u));
+  CHECK(std::string(u) == "0,2");
+  REQUIRE(ll_parse_use("U 3", 3, u, sizeof u));
+  CHECK(std::string(u) == "3");
+  REQUIRE(ll_parse_use("U 0,1,2\n", 8, u, sizeof u));
+  CHECK(std::string(u) == "0,1,2");
+  REQUIRE(ll_parse_use("U 0,1,2,3\n", 10, u, sizeof u));  // 7 bytes and the terminator fill u
+  CHECK(std::string(u) == "0,1,2,3");
+  CHECK_FALSE(ll_parse_use("U 0,1,2,3,4\n", 12, u, sizeof u));
+  for (const char *bad : {"U \n", "U ,2\n", "U 2,\n", "U 0,,2\n", "U 0 2\n", "U a\n", "F 0,2\n", "U0,2\n", "U"})
+    CHECK_FALSE(ll_parse_use(bad, std::strlen(bad), u, sizeof u));
+  CHECK_FALSE(ll_is_record("U 0,2\n", 6));
 }
 
 TEST_CASE("link lines: clock round trip") {
