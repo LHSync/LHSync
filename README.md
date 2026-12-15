@@ -10,7 +10,7 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 
 | Headset | Install | Status |
 |---|---|---|
-| Steam Frame | Modules tab, over SSH; or `LHSync-frame-installer.flatpak` on the headset | not tested |
+| Steam Frame | Modules tab, over SSH; or `LHSync-frame-installer.flatpak` on the headset | supported |
 | Quest Pro | Modules tab, over adb (Magisk) | supported |
 | Quest 3 | Modules tab, over adb (Magisk) | not tested |
 | Quest 3S | Modules tab, over adb (Magisk) | not tested |
@@ -23,7 +23,7 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 | SteamVR, Monado and WiVRn on Linux, x86_64 | not tested |
 | 2.0 base stations | supported |
 | 1.0 base stations | not tested |
-| Base stations from the OpenHouse room | not tested |
+| Base stations from the OpenHouse room | supported |
 | Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | not tested |
 | Lighthouse-tracked headsets | not supported: LHSync stays off |
 
