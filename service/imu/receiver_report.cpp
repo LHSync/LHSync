@@ -13,7 +13,7 @@ int DecodeReceiverReport(const uint8_t *r, size_t n, double arrival, ImuSample o
     size_t size = p[1];
     if (size < 15 || off + 3 + size - 1 > n) continue;
     const uint8_t *pay = p + 3;
-    if (!(pay[0] & 0x80)) continue;
+    if (!(pay[0] & 0x80) || pay[0] == 0xE2) continue;  // 0x80: IMU sample; 0xE2: heartbeat
     ImuSample &s = out[count++];
     int16_t v[6];
     for (int i = 0; i < 6; i++) v[i] = (int16_t)(pay[2 + 2 * i] | (pay[3 + 2 * i] << 8));

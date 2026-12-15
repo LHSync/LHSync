@@ -174,6 +174,10 @@ TEST_CASE("receiver report: malformed and short reports are dropped") {
     r[4] = 0x7f;
     CHECK(DecodeReceiverReport(r.data(), r.size(), 0, s) == 0);
   }
+  SUBCASE("heartbeat") {
+    r[4] = 0xE2;
+    CHECK(DecodeReceiverReport(r.data(), r.size(), 0, s) == 0);
+  }
   SUBCASE("0x24 with a short second packet") {
     r[0] = 0x24;
     Packet(r, 30, 0x01020300u, a, g);
