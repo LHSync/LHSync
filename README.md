@@ -25,7 +25,7 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 | 2.0 base stations | supported |
 | 1.0 base stations | not tested |
 | Base stations from the OpenHouse room | supported |
-| Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | not tested |
+| Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | supported |
 | Lighthouse-tracked headsets | not supported: LHSync stays off |
 
 ## Requirements
