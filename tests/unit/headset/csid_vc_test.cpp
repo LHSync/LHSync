@@ -41,6 +41,20 @@ TEST_CASE("csid vc: three RDIs on VC 0 get VC 1 and VC 2") {
   CHECK(cv_vc(out[2]) == 2);
 }
 
+TEST_CASE("csid vc: watched RDIs are those a reset to VC 0 would duplicate") {
+  unsigned apart[CV_NRDI] = {kRdi0, WithVc(kRdi1, 1), 0, 0};
+  CHECK(cv_watch(apart) == 1u << 1);
+  unsigned dup[CV_NRDI] = {kRdi0, kRdi1, 0, 0};
+  CHECK(cv_watch(dup) == 0);  // nothing set apart yet
+  unsigned dt[CV_NRDI] = {kRdi0, (WithVc(kRdi1, 1) & ~CV_DT_MASK) | 0x2bu << 16, 0, 0};
+  CHECK(cv_watch(dt) == 0);  // another data type: a reset leaves them apart
+  unsigned off[CV_NRDI] = {kRdi0 & ~CV_EN, WithVc(kRdi1, 1), 0, 0};
+  CHECK(cv_watch(off) == 0);
+  unsigned out[CV_NRDI];
+  cv_fix(dup, out);
+  CHECK(cv_watch(out) == 1u << 1);  // what cv_fix writes is watched
+}
+
 TEST_CASE("csid vc: no change onto a VC another RDI filters") {
   unsigned in[CV_NRDI] = {kRdi0, kRdi1, WithVc(kRdi1, 1), 0}, out[CV_NRDI];
   CHECK(cv_fix(in, out) == 0);

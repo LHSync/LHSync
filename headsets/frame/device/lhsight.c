@@ -22,7 +22,6 @@
 #include "blobs.h"
 #include "csid_vc.h"
 #include "lhsight.h"
-#include "twin_cams.h"
 
 #define NCAM 4    // XRService's tracking cameras; its indices are the calibration's cameras
 #define NBUF 16   // buffers per camera ring read with VIDIOC_QUERYBUF
@@ -56,6 +55,9 @@ struct cam {
   int m1, m2;     // the previous two means
   double last, prev, prev2;  // times the last three frames were found (CLOCK_MONOTONIC s)
   double polled;             // time of the last poll
+  u32 top;                   // highest frame sequence found in the stream: a lower one starts a new stream
+  unsigned watch;            // RDIs of the CSID behind the camera whose filters are watched (cv_watch)
+  u32 wval[CV_NRDI];         // their CFG0 values
 };
 static struct cam C[NCAM];
 static struct bl_bufs bb;
@@ -66,10 +68,9 @@ static u32 lag_n;
 static clockid_t ts_clock = -1;  // clock of the V4L2 timestamps
 static unsigned reading;         // cameras read
 static unsigned given;           // cameras to read, as lhsight_main was given them
-static int vc_off;               // CSID VC filters left as they are: a write failed
-static int backup[NCAM];         // camera read instead of a camera that delivers another's image, -1 for none
-static struct tw_state tw;       // the cameras read at the start, compared (twin_cams.h)
-static int settled;              // compared: frames go out
+static int backup[NCAM];         // camera read instead of a camera that may deliver another's image, -1 for none
+static int decided;              // the cameras read are decided ("U" sent): frames go out
+static int vc_off;               // backups read: the CSID's VC filters could not be read or set apart; no more checks
 
 static void out(const char *fmt, ...) {
   char b[2600];
@@ -348,26 +349,9 @@ static void list_cameras(char *s, size_t n, unsigned mask, const char *sep) {
     if (mask >> k & 1) L += snprintf(s + L, n - L, "%s%d", L ? sep : "", k);
 }
 
-// Once the cameras read are compared: a camera that delivers another's image (a driver handing one sensor's image to two
-// video nodes) is left out and its backup read instead; "U <cameras>" tells lhsyncd the cameras read.
-static void settle(void) {
-  int of[TW_MAXCAM];
-  if (!tw_settled(&tw, reading, of)) return;
-  settled = 1;
-  unsigned was = reading;
-  for (int k = 0; k < NCAM; k++) {
-    if (!(was >> k & 1) || of[k] < 0) continue;
-    reading &= ~(1u << k);
-    int r = backup[k];
-    char instead[96] = "";
-    if (r >= 0 && r < NCAM && !(reading >> r & 1)) {
-      mark_read(&C[r]);
-      reading |= 1u << r;
-      snprintf(instead, sizeof instead, ", camera %d (%s) read instead", r, C[r].dev);
-    }
-    out("W %s (camera %d) delivers the image of %s (camera %d): camera %d left out%s", C[k].dev, k, C[of[k]].dev, of[k],
-        k, instead);
-  }
+// "U <cameras>" tells lhsyncd the cameras read.
+static void announce(void) {
+  decided = 1;
   char u[40], rd[40];
   list_cameras(u, sizeof u, reading, ",");
   list_cameras(rd, sizeof rd, reading, ", ");
@@ -375,16 +359,25 @@ static void settle(void) {
   out("I lhsight: reading cameras %s, short frames only", rd);
 }
 
-// Compares the cameras given again, from their next frames (twin_cams.h).
-static void compare_again(void) {
-  memset(&tw, 0, sizeof tw);
-  settled = 0;
-  reading = given;
-  for (int k = 0; k < NCAM; k++)
-    if (reading >> k & 1) mark_read(&C[k]);
-  char rd[40];
-  list_cameras(rd, sizeof rd, reading, ", ");
-  out("I lhsight: comparing cameras %s before sending frames", rd);
+// The CSID's VC filters could not be read or set apart (why): of the cameras given with a backup (the upper cameras, one
+// link), the first keeps its image (VC 0) and each other one is read through its backup. No more checks.
+static void use_backups(const char *why) {
+  vc_off = 1;
+  int first = 1;
+  for (int k = 0; k < NCAM; k++) {
+    if (!(given >> k & 1) || backup[k] < 0) continue;
+    if (first) { first = 0; continue; }
+    reading &= ~(1u << k);
+    int r = backup[k];
+    char instead[96] = "";
+    if (r < NCAM && !(reading >> r & 1)) {
+      mark_read(&C[r]);
+      reading |= 1u << r;
+      snprintf(instead, sizeof instead, ", camera %d (%s) read instead", r, C[r].dev);
+    }
+    out("W %s (camera %d) may deliver another camera's image (%s): camera %d left out%s", C[k].dev, k, why, k, instead);
+  }
+  announce();
 }
 
 // ---------------------------------------------------------------- CSID VC filters (csid_vc.h)
@@ -403,15 +396,9 @@ static int csid_read(int fd, u32 v[CV_NRDI]) {
   return 0;
 }
 
-// Sets the VC filters of the CSID behind camera k apart (cv_fix) while it streams. Returns 1 when it wrote them, or a
-// write failed: the cameras are compared again, a camera that still delivers another's image is left out. 0 when none
-// needed it, or the kernel has no such ioctls.
-static int fix_vcs(int k) {
-  struct cam *c = &C[k];
-  u32 v[CV_NRDI], want[CV_NRDI];
-  if (vc_off || csid_read(c->vfd, v)) return 0;
-  unsigned m = cv_fix(v, want);
-  if (!m) return 0;
+// Writes want[n] to the RDIs n in m of the CSID behind camera c (read: v), at the end of a frame, and reads them back.
+// Returns 0 when they took the values; -1 with why when not.
+static int set_apart(struct cam *c, u32 v[CV_NRDI], const u32 want[CV_NRDI], unsigned m, char *why, size_t nwhy) {
   struct csid_reg r[CV_NRDI];
   struct csid_regs q = {0, r};
   char what[128];
@@ -421,38 +408,75 @@ static int fix_vcs(int k) {
       r[q.count++] = (struct csid_reg){0, CV_CFG0(n), want[n]};
       L += snprintf(what + L, sizeof what - L, "%sRDI%d VC %u -> %u", L ? ", " : "", n, cv_vc(v[n]), cv_vc(want[n]));
     }
-  const char *why = "not applied within 300 ms";
-  if (ioctl(c->vfd, VIDIOC_PRIV_S_REGS_DELAYED, &q)) why = strerror(errno);
+  const char *err = "not applied within 300 ms";
+  if (ioctl(c->vfd, VIDIOC_PRIV_S_REGS_DELAYED, &q)) err = strerror(errno);
   else
     for (int t = 0; t < 60; t++) {  // applied at the end of the next frame
       usleep(5000);
-      if (csid_read(c->vfd, v)) { why = strerror(errno); break; }
+      if (csid_read(c->vfd, v)) { err = strerror(errno); break; }
       int done = 1;
       for (int n = 0; n < CV_NRDI; n++)
         if (m >> n & 1 && v[n] != want[n]) done = 0;
       if (!done) continue;
       out("I %s: CSID RDIs filtered one VC, set apart: %s", c->dev, what);
-      compare_again();
+      return 0;
+    }
+  snprintf(why, nwhy, "CSID RDIs filter one VC, not set apart through %s: %s: %s", c->dev, what, err);
+  return -1;
+}
+
+// Reads all RDI filters of the CSID behind each camera given and sets apart those that filter one VC; registers that
+// cannot be read or set apart: backups read (use_backups). Then watches the RDIs a reset would put on one VC
+// (cv_watch). The first time, decides the cameras read. Returns 1 when it changed the filters or the cameras read: the
+// frames in the buffers predate the change.
+static int check_csids(void) {
+  if (vc_off) return 0;
+  int changed = 0;
+  for (int k = 0; k < NCAM; k++) {
+    if (!(given >> k & 1)) continue;
+    struct cam *c = &C[k];
+    u32 v[CV_NRDI], want[CV_NRDI];
+    char why[300];
+    if (csid_read(c->vfd, v)) {
+      snprintf(why, sizeof why, "CSID registers not readable through %s: %s", c->dev, strerror(errno));
+      use_backups(why);
       return 1;
     }
-  vc_off = 1;
-  out("W %s: CSID RDIs filter one VC, not set apart (%s: %s)", c->dev, what, why);
-  compare_again();
+    unsigned m = cv_fix(v, want);
+    if (m) {
+      if (set_apart(c, v, want, m, why, sizeof why)) {  // v: read back
+        use_backups(why);
+        return 1;
+      }
+      changed = 1;
+    }
+    c->watch = cv_watch(v);
+    memcpy(c->wval, v, sizeof c->wval);
+  }
+  if (changed)
+    for (int k = 0; k < NCAM; k++)
+      if (reading >> k & 1) mark_read(&C[k]);
+  if (!decided) announce();
+  return changed;
+}
+
+// 1 when the watched RDIs of the CSID behind camera k still hold their values (or none are watched): one register
+// read each.
+static int watched_hold(int k) {
+  struct cam *c = &C[k];
+  if (!c->watch) return 1;
+  struct csid_reg r[CV_NRDI];
+  struct csid_regs q = {0, r};
+  for (int n = 0; n < CV_NRDI; n++)
+    if (c->watch >> n & 1) r[q.count++] = (struct csid_reg){0, CV_CFG0(n), 0};
+  if (ioctl(c->vfd, VIDIOC_PRIV_G_REGS, &q)) return 0;
+  for (u32 j = 0, n = 0; n < CV_NRDI; n++)
+    if (c->watch >> n & 1 && r[j++].value != c->wval[n]) return 0;
   return 1;
 }
 
 static void frame(int k, int i, const struct v4l2_buffer *b) {
   struct cam *c = &C[k];
-  if (!settled) {  // no frame goes out before the cameras are compared
-    size_t used = b->m.planes[0].bytesused && b->m.planes[0].bytesused < c->len[i] ? b->m.planes[0].bytesused : c->len[i];
-    cpu_access(c->fd[i], 0);
-    unsigned long long fp = tw_fingerprint(c->map[i], used);
-    cpu_access(c->fd[i], 1);
-    if (!torn(c, i, b))
-      tw_add(&tw, reading, k, (unsigned long long)b->timestamp.tv_sec * 1000000ull + b->timestamp.tv_usec, fp);
-    settle();
-    return;
-  }
   double ts = b->timestamp.tv_sec + b->timestamp.tv_usec / 1e6;
   if (ts_clock < 0) pick_clock(ts);
   double cnow = now_s(ts_clock), mnow = now_s(CLOCK_MONOTONIC);
@@ -508,9 +532,22 @@ static void poll_camera(int k) {
     // A new frame: not queued, and a sequence number other than the last one read.
     if (!(b[i].flags & V4L2_BUF_FLAG_QUEUED) && b[i].sequence != c->seq[i]) idx[n++] = i;
   }
-  // Frames again after none, or a pause: the stream (re)started and the kernel set the CSID's VC filters; the frames
-  // found predate a change of them.
-  if (n && (!c->last || now_s(CLOCK_MONOTONIC) - c->last > STALLED) && fix_vcs(k)) return;
+  // The VC filters of a given camera's CSID are checked after its frames are found, before they go out: the kernel sets
+  // them again when a stream starts (frame sequence back to 0; the CSID powers up with one) and any process of the video
+  // group can write them. All of them are read on the first frames, at a stream start and when a watched one changed;
+  // else the watched ones. Frames found while two RDIs filtered one VC are dropped.
+  if (n && !vc_off) {
+    u32 hi = 0, hi_new = 0;  // highest sequence found; highest below the stream's top (a new stream's)
+    int started = 0;
+    for (int j = 0; j < n; j++) {
+      u32 s = b[idx[j]].sequence;
+      if (s < c->top) started = 1, hi_new = s > hi_new ? s : hi_new;
+      if (s > hi) hi = s;
+    }
+    if (started) c->top = hi_new;
+    else if (hi > c->top) c->top = hi;
+    if ((!decided || started || (given >> k & 1 && !watched_hold(k))) && check_csids()) return;
+  }
   for (int a = 1; a < n; a++)  // oldest first
     for (int j = a; j > 0 && b[idx[j]].sequence < b[idx[j - 1]].sequence; j--) { int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; }
   for (int j = 0; j < n; j++) {
@@ -560,11 +597,6 @@ int lhsight_main(unsigned cameras, const int backups[NCAM]) {
     L += snprintf(desc + L, sizeof desc - L, "%s%d %s %dx%d bpl %d %zu B x%d", k ? ", " : "", k, C[k].dev, C[k].w, C[k].h,
                   C[k].bpl, C[k].len[0], C[k].nb);
   out("I lhsight: XRService %d, cameras %s", (int)xr, desc);
-  {
-    char rd[40];
-    list_cameras(rd, sizeof rd, reading, ", ");
-    out("I lhsight: comparing cameras %s before sending frames", rd);
-  }
   double next_beat = now_s(CLOCK_MONOTONIC) + 1;
   for (;;) {
     double t = now_s(CLOCK_MONOTONIC), wake = t + 0.02;
@@ -583,8 +615,6 @@ int lhsight_main(unsigned cameras, const int backups[NCAM]) {
       next_beat = t + 1;
       struct pollfd pf = {pidfd, POLLIN, 0};
       if (pidfd >= 0 && poll(&pf, 1, 0) == 1) { out("W XRService exited"); return 3; }
-      for (int k = 0; k < NCAM; k++)  // a stream restarted without a pause
-        if (reading >> k & 1 && C[k].last && t - C[k].last <= STALLED && fix_vcs(k)) break;
       out("T %llu scans %u scan_us %.0f torn %u polls %u lag_us %.0f", (unsigned long long)(t * 1e6), nscan,
           nscan ? scan_ns / 1e3 / nscan : 0.0, ntorn, npoll, lag_n ? lag_sum / lag_n * 1e6 : 0.0);
       lag_sum = 0;
