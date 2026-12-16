@@ -41,6 +41,8 @@ std::string StatusJson(const StatusInput &in, bool for_file) {
   w.Key("firmware").Str(connected ? l.firmware : "");
   w.Key("part").Str(connected ? l.part : "");
   w.Key("ships").Str(connected ? in.ships : "");
+  w.Key("updatable").Bool(connected && l.can_update);
+  w.Key("update").Str(l.update);
   w.Key("picked_by").Str(connected ? l.picked_by : "");
   w.Key("candidates").BeginArray();
   for (const HeadsetCandidate &c : l.candidates) {

@@ -29,7 +29,12 @@ int hs_calibration(char **data, size_t *len, char *name, size_t n, const char *u
 /* Starts the camera reader with stdout and stderr on out_fd (the caller closes its copy). */
 pid_t hs_capture_start(int out_fd, char *msg, size_t n);
 
-/* State of the parts the camera reader needs. */
+/* State of the parts the camera reader needs: < 0 a fault (msg "<code> <text>"), > 0 a repair was made (msg says which;
+ * called once more), 0 ready (msg empty, or a note for the clients). */
 int hs_self_check(char *msg, size_t n);
+
+/* Path of the part's updater, a shell script lhsyncd runs as `sh <path> --detach` when a PC sends "R update"; NULL when
+ * the part has none. Its output lines go to the clients as "I update: <line>". */
+const char *hs_updater(void);
 
 #endif

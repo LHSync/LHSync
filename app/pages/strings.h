@@ -204,6 +204,8 @@ inline constexpr StringEntry kStrings[] = {
   {"modules.ssh.checking", "Looking for the headset part"},
   {"modules.ssh.no_answer", "No answer on the network"},
   {"modules.ssh.answers", "Answers at {address}"},
+  {"modules.part.title", "{model} on the network"},
+  {"modules.part.running", "{v} running"},
   {"modules.no_file", "{file} is not in the module's folder"},
   {"modules.install_failed", "The install command ended with exit code {n}"},
   {"modules.folder", "Modules folder"},

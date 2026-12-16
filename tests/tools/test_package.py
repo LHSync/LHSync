@@ -561,6 +561,7 @@ class ReleaseFiles(unittest.TestCase):
         for out in package.headset_outputs():
             self.assertIn(out, names)
         self.assertIn("LHSync-frame-installer.flatpak", names)
+        self.assertIn("LHSync-frame-install.sh", names)
 
 
 if __name__ == "__main__":

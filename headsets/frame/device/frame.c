@@ -150,17 +150,30 @@ pid_t hs_capture_start(int out_fd, char *msg, size_t n) {
 
 /* ---------------------------------------------------------------- self-check */
 
-/* <directory of this executable>/lhsync_frame, resolved. Returns 0 on success. */
-static int driver_dir(char *out, size_t n) {
-  char exe[PATH_MAX];
-  ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+/* The directory of this executable, resolved (PATH_MAX bytes). Returns 0 on success. */
+static int exe_dir(char *out) {
+  ssize_t k = readlink("/proc/self/exe", out, PATH_MAX - 1);
   if (k <= 0) return -1;
-  exe[k] = 0;
-  char *slash = strrchr(exe, '/');
+  out[k] = 0;
+  char *slash = strrchr(out, '/');
   if (!slash) return -1;
   *slash = 0;
-  snprintf(out, n, "%s/%s", exe, DRIVER_NAME);
   return 0;
+}
+
+/* <directory of this executable>/lhsync_frame, resolved. Returns 0 on success. */
+static int driver_dir(char *out, size_t n) {
+  char dir[PATH_MAX];
+  if (exe_dir(dir)) return -1;
+  return snprintf(out, n, "%s/" DRIVER_NAME, dir) < (int)n ? 0 : -1;
+}
+
+/* update.sh next to lhsyncd (install.sh puts it there). */
+const char *hs_updater(void) {
+  static char path[PATH_MAX + 16];
+  char dir[PATH_MAX];
+  if (exe_dir(dir) || snprintf(path, sizeof path, "%s/update.sh", dir) >= (int)sizeof path) return NULL;
+  return access(path, R_OK) ? NULL : path;
 }
 
 /* 1 when a process runs whose command (file name of the first word of /proc/<pid>/cmdline) is name. */
@@ -283,7 +296,8 @@ static int register_driver(const char *dir) {
   return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
-static int socket_present(char *path, size_t n) {
+/* The driver's socket; it is made when SteamVR loads the driver. *st: its state. */
+static int socket_present(char *path, size_t n, struct stat *st) {
   const char *rt = getenv("XDG_RUNTIME_DIR");
   char fallback[64];
   if (!rt || !rt[0]) {
@@ -291,12 +305,15 @@ static int socket_present(char *path, size_t n) {
     rt = fallback;
   }
   snprintf(path, n, "%s/lhsync/xrfds.sock", rt);
-  struct stat st;
-  return !stat(path, &st) && S_ISSOCK(st.st_mode);
+  return !stat(path, st) && S_ISSOCK(st->st_mode);
+}
+
+static int newer(const struct timespec *a, const struct timespec *b) {
+  return a->tv_sec != b->tv_sec ? a->tv_sec > b->tv_sec : a->tv_nsec > b->tv_nsec;
 }
 
 int hs_self_check(char *msg, size_t n) {
-  char dir[PATH_MAX], p[PATH_MAX + 64];
+  char dir[PATH_MAX], p[PATH_MAX + 64], so[PATH_MAX + 64];
   msg[0] = 0;
   if (driver_dir(dir, sizeof dir)) {
     snprintf(msg, n, "driver_missing the folder of lhsyncd is unknown");
@@ -304,8 +321,8 @@ int hs_self_check(char *msg, size_t n) {
   }
   snprintf(p, sizeof p, "%s/driver.vrdrivermanifest", dir);
   int have_manifest = !access(p, R_OK);
-  snprintf(p, sizeof p, "%s/%s", dir, DRIVER_SO);
-  if (!have_manifest || access(p, R_OK)) {
+  snprintf(so, sizeof so, "%s/%s", dir, DRIVER_SO);
+  if (!have_manifest || access(so, R_OK)) {
     snprintf(msg, n, "driver_missing %s is incomplete", dir);
     return -1;
   }
@@ -339,7 +356,8 @@ int hs_self_check(char *msg, size_t n) {
     snprintf(msg, n, "steamvr_down SteamVR (vrserver) is not running on the headset");
     return -1;
   }
-  if (!socket_present(p, sizeof p)) {
+  struct stat sock, lib;
+  if (!socket_present(p, sizeof p, &sock)) {
     snprintf(msg, n, "socket_missing %s is absent: SteamVR on the headset has not loaded the %s driver", p,
              DRIVER_NAME);
     return -1;
@@ -347,6 +365,18 @@ int hs_self_check(char *msg, size_t n) {
   if (!process_running("XRService")) {
     snprintf(msg, n, "xrservice_down XRService (the headset's tracking) is not running");
     return -1;
+  }
+  /* An install after SteamVR loaded the driver (the updater keeps SteamVR running): SteamVR runs the previous driver
+   * until it restarts. Said at each check while it holds, and once when it no longer does. */
+  static int stale_said;
+  if (!stat(so, &lib) && newer(&lib.st_mtim, &sock.st_mtim)) {
+    stale_said = 1;
+    snprintf(msg, n,
+             "update: LHSync %s is installed; it is complete when SteamVR on the headset restarts or the Frame reboots",
+             LHSYNC_PART_VERSION);
+  } else if (stale_said) {
+    stale_said = 0;
+    snprintf(msg, n, "update: LHSync %s runs; SteamVR on the headset loaded its driver", LHSYNC_PART_VERSION);
   }
   return 0;
 }

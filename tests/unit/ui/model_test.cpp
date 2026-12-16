@@ -166,12 +166,15 @@ TEST_CASE("commands: protocol lines and actions") {
   c = Command();
   c.kind = Command::ResetRoom;
   CHECK(ServiceCommandJson(c, 3) == "{\"type\":\"command\",\"id\":3,\"cmd\":\"reset_room\"}");
+  c.kind = Command::UpdateHeadset;
+  CHECK(ServiceCommandJson(c, 5) == "{\"type\":\"command\",\"id\":5,\"cmd\":\"update_headset\"}");
   c.kind = Command::OpenLog;
   CHECK(ServiceCommandJson(c, 4).empty());
   CHECK_FALSE(IsServiceCommand(c));
 
   const char *actions[] = {"cmd:pause:1", "cmd:realign", "cmd:reset_room", "cmd:record:0", "cmd:save_report",
-                           "cmd:set:enabled:false", "cmd:choose_headset:28bab817", "cmd:open_data_folder",
+                           "cmd:set:enabled:false", "cmd:choose_headset:28bab817", "cmd:update_headset",
+                           "cmd:open_data_folder",
                            "cmd:open_log", "cmd:open_download_page", "cmd:open_modules_folder",
                            "cmd:setup_install:reinstall", "cmd:setup_choose_device:SER-1", "cmd:setup_ssh_install:frame",
                            "cmd:setup_pc_install", "cmd:setup_pc_uninstall", "cmd:setup_monado:1"};

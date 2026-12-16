@@ -189,7 +189,8 @@ float BuildModulesPage(PageContext &c) {
   // The modules.
   const AdbDevice *dev = ChosenDevice(s);
   const Module *dev_module = dev ? ModuleOfDevice(s, *dev) : nullptr;
-  bool any = false;
+  const StatusModel &st = c.m.status;
+  bool any = st.part_updatable;
   for (const Module &m : s.modules) any = any || m.Installable();
   if (any || !s.faults.empty() || s.devices.size() > 1) block_start();
 
@@ -241,6 +242,23 @@ float BuildModulesPage(PageContext &c) {
     } else {
       continue;
     }
+    y += kRowHeight + kRowGap;
+  }
+
+  // The headset part of the link, when it updates itself: its version or its last update line, and Update.
+  if (st.part_updatable) {
+    Rect box = RowBox(c, y);
+    CardRow &r = c.scene.Add<CardRow>(Scene::Content, box,
+                                      StrFill("modules.part.title", {{"model", OrNone(st.headset_model)}}));
+    r.has_icon = true;
+    r.icon = Icon::Headset;
+    bool old = std::find(st.warnings.begin(), st.warnings.end(), std::string("part_old")) != st.warnings.end();
+    std::string t = Str("button.update");
+    Rect b = ButtonBoxInRow(right, box.y, ButtonWidth(c.measure, t));
+    c.scene.Add<Button>(Scene::Content, b, t, old ? Button::Accent : Button::OnCard, "cmd:update_headset");
+    r.value = st.part_update.empty() ? StrFill("modules.part.running", {{"v", OrNone(st.part_version)}})
+                                     : st.part_update;
+    r.value_right = b.x - kRowControlGap;
     y += kRowHeight + kRowGap;
   }
 

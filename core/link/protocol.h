@@ -13,6 +13,7 @@ constexpr int kLinkTcpPort = 47280;
 constexpr int kLinkUdpPort = 47281;
 extern const char kDiscoveryRequest[];  // "QLHS?"
 extern const char kLinkProduct[];       // "QuestLHSync", the product token of the hello line
+extern const char kUpdateRequest[];     // "R update": the PC asks a part whose hello says update=1 to update itself
 
 enum class LineKind { Unknown, Hello, Calibration, Frame, Ping, Pong, Text, Info, Warning, Error };
 
@@ -41,6 +42,7 @@ struct LinkHello {
   int version = kLinkVersion;
   std::string serial, model, fw, module;  // "" when absent
   std::string part, codename;             // optional additions, "" when absent
+  bool update = false;                    // update=1: the part updates itself on kUpdateRequest
 };
 // false unless the line starts with "H QuestLHSync <version>".
 bool ParseHello(const std::string &line, LinkHello &out);

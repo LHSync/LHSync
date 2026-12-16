@@ -21,6 +21,7 @@ const Name kNames[] = {
     {Command::SaveReport, "save_report"},
     {Command::Set, "set"},
     {Command::ChooseHeadset, "choose_headset"},
+    {Command::UpdateHeadset, "update_headset"},
     {Command::OpenDataFolder, "open_data_folder"},
     {Command::OpenLog, "open_log"},
     {Command::OpenDownloadPage, "open_download_page"},
@@ -42,7 +43,7 @@ const char *NameOf(Command::Kind k) {
 
 }  // namespace
 
-bool IsServiceCommand(const Command &c) { return c.kind <= Command::ChooseHeadset; }
+bool IsServiceCommand(const Command &c) { return c.kind <= Command::UpdateHeadset; }
 
 std::string ServiceCommandJson(const Command &c, int id) {
   if (!IsServiceCommand(c)) return std::string();

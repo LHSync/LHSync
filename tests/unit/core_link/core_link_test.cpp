@@ -68,12 +68,22 @@ TEST_CASE("hello") {
   CHECK(h.module == "1.28");
   CHECK(h.codename == "eureka");
   CHECK(h.part.empty());
+  CHECK_FALSE(h.update);
   LinkHello back;
   REQUIRE(ParseHello(FormatHello(h), back));
   CHECK(FormatHello(back) == FormatHello(h));
   CHECK(!ParseHello("H Other 1 serial=x", h));
   CHECK(!ParseHello("H QuestLHSync", h));
   CHECK(!ParseHello("H QuestLHSync one", h));
+}
+
+TEST_CASE("hello: a part that updates itself") {
+  LinkHello h;
+  REQUIRE(ParseHello("H QuestLHSync 1 serial=a model=Steam_Frame fw= module=v2.1.0 part=2.1.0 update=1", h));
+  CHECK(h.update);
+  CHECK(FormatHello(h) == "H QuestLHSync 1 serial=a model=Steam_Frame module=v2.1.0 part=2.1.0 update=1");
+  REQUIRE(ParseHello("H QuestLHSync 1 serial=a update=0", h));
+  CHECK_FALSE(h.update);
 }
 
 TEST_CASE("hello: the part version") {

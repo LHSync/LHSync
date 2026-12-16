@@ -10,6 +10,7 @@ namespace lhsync {
 
 const char kDiscoveryRequest[] = "QLHS?";
 const char kLinkProduct[] = "QuestLHSync";
+const char kUpdateRequest[] = "R update";
 
 namespace {
 
@@ -167,6 +168,7 @@ bool ParseHello(const std::string &line, LinkHello &out) {
     else if (k == "module") h.module = v;
     else if (k == "part") h.part = v;
     else if (k == "codename") h.codename = v;
+    else if (k == "update") h.update = v == "1";
   }
   out = h;
   return true;
@@ -186,6 +188,7 @@ std::string FormatHello(const LinkHello &h) {
   AddField(s, "module", h.module);
   AddField(s, "part", h.part);
   AddField(s, "codename", h.codename);
+  if (h.update) s += " update=1";
   return s;
 }
 

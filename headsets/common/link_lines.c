@@ -28,6 +28,11 @@ int ll_hello(char *b, size_t n, const struct ll_identity *id) {
     if (fits(m, n - (size_t)k) < 0) return -1;
     k += m;
   }
+  if (id->update) {
+    int m = snprintf(b + k, n - (size_t)k, " update=1");
+    if (fits(m, n - (size_t)k) < 0) return -1;
+    k += m;
+  }
   if ((size_t)k + 1 >= n) return -1;
   b[k++] = '\n';
   b[k] = 0;
@@ -68,3 +73,5 @@ int ll_parse_ping(const char *line, unsigned *seq, long long *pc_ns) {
 int ll_pong(char *b, size_t n, unsigned seq, long long pc_ns, long long mono_ns) {
   return fits(snprintf(b, n, "Q %u %lld %lld\n", seq, pc_ns, mono_ns), n);
 }
+
+int ll_is_update_request(const char *line) { return !strcmp(line, "R update") || !strcmp(line, "R update\r"); }

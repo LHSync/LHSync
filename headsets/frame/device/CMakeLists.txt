@@ -21,5 +21,7 @@ lhsync_device_package(
     "b,755,lhsync_frame/bin/linuxarm64/driver_lhsync_frame.so=$<TARGET_FILE:driver_lhsync_frame>"
     "t,755,install.sh=${P}/install.sh"
     "t,755,uninstall.sh=${P}/uninstall.sh"
+    "t,755,update.sh=${P}/update.sh"
+    "t,644,VERSION=${LHSYNC_ROOT}/VERSION"
     "t,644,lhsync.service=${P}/lhsync.service"
   DEPENDS lhsyncd driver_lhsync_frame)

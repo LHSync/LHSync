@@ -57,6 +57,8 @@ StatusModel ParseStatus(const JVal &msg) {
   s.firmware = S(hs, "firmware");
   s.part_version = S(hs, "part");
   s.part_ships = S(hs, "ships");
+  s.part_updatable = B(hs, "updatable", false);
+  s.part_update = S(hs, "update");
   s.picked_by = S(hs, "picked_by");
   if (hs)
     if (const JVal *c = hs->get("candidates"))

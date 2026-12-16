@@ -42,6 +42,8 @@ struct StatusModel {
 
   std::string headset_model, headset_id, headset_address, firmware, part_version, picked_by;
   std::string part_ships;  // version the headset's module installs (headset.ships); empty without a module
+  bool part_updatable = false;  // the connected part updates itself on update_headset (headset.updatable)
+  std::string part_update;      // the part's last update line (headset.update); empty: none
   std::vector<Candidate> candidates;
 
   std::string link_state;

@@ -341,6 +341,7 @@ TEST_CASE("modules: an added module with a note, a folder that is no module, sta
       {"modules_failed", "! Installation failed: the module zip is not readable", "Install"},
       {"modules_silent", "2.0.0 installed. It does not answer on the network.", "Reinstall"},
       {"modules_unknown_device", "No module for this headset", nullptr},
+      {"modules_self_update", "1.28 running", "Update"},
   };
   for (const Case &k : cases) {
     PageModel pm;
@@ -371,6 +372,6 @@ TEST_CASE("every preview sample renders without a missing string") {
     names.push_back(s.name);
   }
   // 15 states x 3 tabs, 7 message bars and one with several, dialog, headset open, monado, events, stations closed, the
-  // 2 reasons without a service, 13 states of the Modules tab.
-  CHECK(names.size() == 45 + 8 + 5 + 2 + 13);
+  // 2 reasons without a service, 14 states of the Modules tab.
+  CHECK(names.size() == 45 + 8 + 5 + 2 + 14);
 }

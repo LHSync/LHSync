@@ -90,6 +90,7 @@ void FakeHeadset::Serve(platform::TcpStream &s) {
     h.module = cfg_.module;
     h.part = cfg_.part;
     h.codename = cfg_.codename;
+    h.update = cfg_.update;
     ok = Write(s, FormatHello(h) + "\n");
   }
   if (ok && !cfg_.payload.empty()) {
@@ -122,6 +123,7 @@ void FakeHeadset::Serve(platform::TcpStream &s) {
     while ((pos = in.find('\n')) != std::string::npos) {
       std::string line = in.substr(0, pos);
       in.erase(0, pos + 1);
+      if (line == kUpdateRequest) update_requests_++;
       ClockPing p;
       if (ParsePing(line, p)) {
         pings_++;

@@ -368,6 +368,17 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     out.push_back(std::move(s));
   }
   {
+    // A Steam Frame on the network whose headset part updates itself, older than this app.
+    Sample s = modules("self_update");
+    s.model.status.received = true;
+    s.model.status.headset_model = "Steam Frame";
+    s.model.status.part_version = "1.28";
+    s.model.status.part_ships = app_version;
+    s.model.status.part_updatable = true;
+    s.model.status.warnings.push_back("part_old");
+    out.push_back(std::move(s));
+  }
+  {
     Sample s = modules("linux");
     s.model.linux_rows = true;
     s.model.setup.pc_driver_installed = true;

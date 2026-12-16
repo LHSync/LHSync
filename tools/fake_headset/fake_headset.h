@@ -19,6 +19,7 @@ struct FakeHeadsetConfig {
   std::string model;         // "" sends "-" in the discovery reply and no model= field
   std::string fw = "test", module = "test";
   std::string part, codename;
+  bool update = false;       // the hello says update=1
   bool has_peers = false;
   std::vector<std::string> peers;
   std::string payload;       // calibration payload sent after the hello; "" sends none
@@ -53,6 +54,7 @@ class FakeHeadset {
 
   int connections() const { return connections_; }
   int pings() const { return pings_; }
+  int update_requests() const { return update_requests_; }  // "R update" lines received
   int discovery_requests() const { return discovery_requests_; }
   bool connected() const { return connected_; }
   double connected_at() const { return connected_at_; }  // s, service clock, of the last connect; < 0 none
@@ -67,7 +69,7 @@ class FakeHeadset {
   std::vector<std::pair<double, std::string>> playback_;
   std::thread tcp_thread_, udp_thread_;
   std::atomic<bool> run_{false}, drop_{false}, connected_{false};
-  std::atomic<int> connections_{0}, pings_{0}, discovery_requests_{0};
+  std::atomic<int> connections_{0}, pings_{0}, discovery_requests_{0}, update_requests_{0};
   std::atomic<double> connected_at_{-1};
   std::atomic<size_t> played_{0};
   std::mutex write_m_;

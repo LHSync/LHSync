@@ -77,8 +77,9 @@ float BuildStatusPage(PageContext &c) {
                                {{"a", OrNone(s.part_version)}, {"b", s.part_ships.empty() ? m.app_version : s.part_ships},
                                 {"v", m.update_version}});
     std::string button = Str(("warning." + code + ".button").c_str());
-    sc.Add<MessageBar>(Scene::Content, c.measure, RowBox(c, y, kMessageBarHeight), b->severity, text, button,
-                       b->action);
+    // A part that updates itself does so from the bar; another one is updated on the Modules tab.
+    const char *action = code == "part_old" && s.part_updatable ? "cmd:update_headset" : b->action;
+    sc.Add<MessageBar>(Scene::Content, c.measure, RowBox(c, y, kMessageBarHeight), b->severity, text, button, action);
     y += kMessageBarHeight + kRowGap;
   }
 
