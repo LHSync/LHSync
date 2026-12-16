@@ -1,13 +1,8 @@
 #!/bin/sh
-# Installs or updates LHSync on the Steam Frame from the latest release on GitHub. In the headset's terminal or over SSH:
-#   curl -fsSL https://github.com/LHSync/LHSync/releases/latest/download/LHSync-frame-install.sh | bash
-# Downloads LHSync-frame.tar.gz and SHA256SUMS of the release, checks the one against the other and runs the package's
-# install.sh. install.sh keeps this script as ~/.local/share/lhsync/update.sh; lhsyncd runs it with --detach when a PC
-# asks for an update.
+# Installs or updates LHSync on the Steam Frame from the latest GitHub release, checked against its SHA256SUMS.
 #   --force   install also when the installed version is the latest release or newer
-#   --detach  run install.sh in the systemd user unit lhsync-update, outside lhsync.service, which install.sh restarts;
-#             SteamVR on the headset keeps running and loads the new driver when it restarts or the Frame reboots
-# LHSYNC_REPOSITORY=<owner>/<name> takes the release of another repository than LHSync/LHSync.
+#   --detach  install in the systemd user unit lhsync-update; SteamVR on the headset is not restarted
+# LHSYNC_REPOSITORY=<owner>/<name>: the releases of another repository.
 set -eu
 REPOSITORY=${LHSYNC_REPOSITORY:-LHSync/LHSync}
 PART=LHSync-frame.tar.gz
@@ -72,10 +67,10 @@ if [ "$force" -eq 0 ] && is_version "$installed" && at_least "$installed" "$late
   hint=
   if [ "$installed" = "$latest" ]; then
     [ "$detach" -eq 1 ] || hint=" (--force installs it again)"
-    echo "LHSync $installed is installed: up to date$hint"
+    echo "LHSync $installed is up to date$hint"
   else
     [ "$detach" -eq 1 ] || hint=" (--force installs $latest)"
-    echo "LHSync $installed is installed, newer than the latest release $latest$hint"
+    echo "LHSync $installed is newer than the latest release $latest$hint"
   fi
   exit 0
 fi
@@ -98,10 +93,8 @@ if [ "$detach" -eq 0 ]; then
   sh "$tmp/LHSync-frame/install.sh"
   exit
 fi
-# install.sh stops lhsync.service and every process in it, lhsyncd and this script too: it runs in a unit of its own,
-# which removes the unpacked files afterwards. Everything this script says comes before.
-echo "installing LHSync $latest; lhsyncd restarts now, SteamVR on the headset keeps running: the update is complete" \
-  "when SteamVR on the headset restarts or the Frame reboots"
+# install.sh runs in a unit of its own: it stops lhsync.service, which runs this script.
+echo "installing LHSync $latest"
 trap - EXIT
 if ! systemd-run --user --quiet --collect --unit="$UNIT" --description="LHSync update to $latest" \
   sh -c 'sh "$1/LHSync-frame/install.sh" --keep-steamvr; s=$?; rm -rf "$1"; exit $s' sh "$tmp"; then

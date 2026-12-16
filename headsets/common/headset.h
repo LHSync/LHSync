@@ -33,8 +33,7 @@ pid_t hs_capture_start(int out_fd, char *msg, size_t n);
  * called once more), 0 ready (msg empty, or a note for the clients). */
 int hs_self_check(char *msg, size_t n);
 
-/* Path of the part's updater, a shell script lhsyncd runs as `sh <path> --detach` when a PC sends "R update"; NULL when
- * the part has none. Its output lines go to the clients as "I update: <line>". */
+/* Path of the part's update script, run on "R update"; NULL: none. */
 const char *hs_updater(void);
 
 #endif

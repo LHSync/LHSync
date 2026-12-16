@@ -75,7 +75,9 @@ void CardRow::Draw(Canvas &cv, const DrawState &) const {
     cv.Text(tx, box.y + kRowTitleBaseline, title, Type::Body, kText, Align::Left);
   } else {
     cv.Text(tx, box.y + kRowTitleBaselineDesc, title, Type::Body, kText, Align::Left);
+    if (description_right > 0) cv.PushClip(Rect{box.x, box.y, description_right - box.x, box.h});
     cv.Text(tx, box.y + kRowDescBaseline, description, Type::Caption, kTextSecondary, Align::Left);
+    if (description_right > 0) cv.PopClip();
   }
   if (!value.empty()) cv.Text(value_right, box.y + kRowTitleBaseline, value, Type::Body, value_color, Align::Right);
 }

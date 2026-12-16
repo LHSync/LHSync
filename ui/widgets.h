@@ -68,6 +68,7 @@ class CardRow : public Widget {
   bool reserve_icon = false;  // title at the icon row's place; the page draws the icon (a StateIcon)
   std::string title;
   std::string description;
+  float description_right = 0;  // > 0: description text right of this x is not drawn
   std::string value;
   Color value_color;
   float value_right;          // right edge of the value text

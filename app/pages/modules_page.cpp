@@ -245,7 +245,7 @@ float BuildModulesPage(PageContext &c) {
     y += kRowHeight + kRowGap;
   }
 
-  // The headset part of the link, when it updates itself: its version or its last update line, and Update.
+  // The headset part of the link, when it updates itself: its last update line, its version, and Update.
   if (st.part_updatable) {
     Rect box = RowBox(c, y);
     CardRow &r = c.scene.Add<CardRow>(Scene::Content, box,
@@ -256,9 +256,10 @@ float BuildModulesPage(PageContext &c) {
     std::string t = Str("button.update");
     Rect b = ButtonBoxInRow(right, box.y, ButtonWidth(c.measure, t));
     c.scene.Add<Button>(Scene::Content, b, t, old ? Button::Accent : Button::OnCard, "cmd:update_headset");
-    r.value = st.part_update.empty() ? StrFill("modules.part.running", {{"v", OrNone(st.part_version)}})
-                                     : st.part_update;
+    r.value = StrFill("modules.part.running", {{"v", OrNone(st.part_version)}});
     r.value_right = b.x - kRowControlGap;
+    r.description = st.part_update;
+    r.description_right = r.value_right - c.measure.MeasureText(r.value, Type::Body) - kRowControlGap;
     y += kRowHeight + kRowGap;
   }
 

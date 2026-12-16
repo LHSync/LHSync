@@ -1,6 +1,5 @@
 #!/bin/sh
-# LHSync for the Steam Frame. --keep-steamvr: a running SteamVR on the headset is not restarted; it loads the new
-# lhsync_frame driver when it restarts or the Frame reboots (the updater, update.sh, passes it).
+# LHSync for the Steam Frame. --keep-steamvr: SteamVR on the headset is not restarted.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KEEP_STEAMVR=0
@@ -45,8 +44,7 @@ systemctl --user enable --now lhsync.service
 echo "lhsyncd $VERSION installed in $DEST and running"
 if systemctl --user is-active --quiet steamvr.service; then
   if [ "$KEEP_STEAMVR" -eq 1 ]; then
-    echo "SteamVR on the headset keeps the previous lhsync_frame driver: LHSync $VERSION is complete when SteamVR on" \
-      "the headset restarts or the Frame reboots"
+    echo "SteamVR on the headset loads the new lhsync_frame driver when it restarts"
   else
     echo "restarting SteamVR on the headset to load the lhsync_frame driver"
     systemctl --user restart steamvr.service

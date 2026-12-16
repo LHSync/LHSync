@@ -10,7 +10,7 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 
 | Headset | Install | Status |
 |---|---|---|
-| Steam Frame | Modules tab, over SSH; or the install script or `LHSync-frame-installer.flatpak` on the headset | supported |
+| Steam Frame | Modules tab, over SSH; on the headset, `LHSync-frame-installer.flatpak` or the install script | supported |
 | Quest Pro | Modules tab, over adb (Magisk) | supported |
 | Quest 3 | Modules tab, over adb (Magisk) | not tested |
 | Quest 3S | Modules tab, over adb (Magisk) | not tested |
@@ -43,24 +43,14 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 
 ### Steam Frame: install script
 
-Instead of the Modules tab or `LHSync-frame-installer.flatpak`: in the headset's Desktop Mode terminal, or over SSH, as
-the headset's user (not root):
+In the headset's terminal, as its user:
 
 ```sh
 curl -fsSL https://github.com/LHSync/LHSync/releases/latest/download/LHSync-frame-install.sh | bash
 ```
 
-It downloads `LHSync-frame.tar.gz` of the latest release, checks it against the release's `SHA256SUMS` and runs its
-`install.sh`. Run it again to update; with the latest release installed it changes nothing
-(`| bash -s -- --force` installs it again).
-
-### Steam Frame: updates
-
-The headset part keeps the script as `~/.local/share/lhsync/update.sh`. While the headset is connected, **Update** on
-the Modules tab, or on the Status tab's message about an older headset part, makes the headset run it: it installs
-the latest release and restarts lhsyncd. SteamVR on the headset keeps running with the previous lhsync_frame driver:
-the update is complete when SteamVR on the headset restarts or the Frame reboots. Until then the row on the Modules tab
-says so; it also shows the update's progress. `journalctl --user -u lhsync-update` on the headset shows the install.
+**Update** on the Modules tab installs the latest release on a connected Steam Frame. SteamVR on the headset loads it
+when it restarts.
 
 ## States
 
@@ -78,7 +68,7 @@ the log and the settings to a zip file in `%LOCALAPPDATA%\LHSync\reports`.
 ## Network
 
 LHSync uses UDP 47281 (discovery) and TCP 47280 (link) on the local network, and one update check to GitHub per start
-(switchable in Settings). The Steam Frame's headset part contacts GitHub only when asked to update. It sends no
+(switchable in Settings). The Steam Frame's headset part contacts GitHub only on **Update**. It sends no
 telemetry.
 
 ## Uninstall
