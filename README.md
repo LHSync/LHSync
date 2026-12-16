@@ -4,6 +4,31 @@ LHSync moves lighthouse-tracked trackers and controllers into the tracking space
 program on the headset (the headset part) reports the light spots its tracking cameras see; the SteamVR driver on the
 PC finds the base stations among them and aligns lighthouse space to the headset.
 
+## Install
+
+1. Run `LHSync-Setup.exe` with SteamVR closed. It installs to `%LOCALAPPDATA%\Programs\LHSync` without
+   administrator rights and registers the driver with SteamVR.
+2. On the app's **Modules** tab, install the headset part on the headset.
+3. Start SteamVR and look at each base station.
+
+### Steam Frame: install script
+
+In the headset's terminal, as its user:
+
+```sh
+curl -fsSL https://github.com/LHSync/LHSync/releases/latest/download/LHSync-frame-install.sh | bash
+```
+
+**Update** on the Modules tab installs the latest release on a connected Steam Frame. SteamVR on the headset loads it
+when it restarts.
+
+## Requirements
+
+- Windows 10 or 11, x64, with SteamVR started once.
+- A headset of the table below. Quest: Magisk, and adb over USB or the network for the install.
+- PC and headset on one network.
+- At least 2 base stations.
+
 ## Support
 
 `supported`: run with this PC part. `not tested`: code and unit tests only.
@@ -27,31 +52,6 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 | Base stations from the OpenHouse room | supported |
 | Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | supported |
 | Lighthouse-tracked headsets | not supported: LHSync stays off |
-
-## Requirements
-
-- Windows 10 or 11, x64, with SteamVR started once.
-- A headset of the table above. Quest: Magisk, and adb over USB or the network for the install.
-- PC and headset on one network.
-- At least 2 base stations.
-
-## Install
-
-1. Run `LHSync-Setup.exe` with SteamVR closed. It installs to `%LOCALAPPDATA%\Programs\LHSync` without
-   administrator rights and registers the driver with SteamVR.
-2. On the app's **Modules** tab, install the headset part on the headset.
-3. Start SteamVR and look at each base station.
-
-### Steam Frame: install script
-
-In the headset's terminal, as its user:
-
-```sh
-curl -fsSL https://github.com/LHSync/LHSync/releases/latest/download/LHSync-frame-install.sh | bash
-```
-
-**Update** on the Modules tab installs the latest release on a connected Steam Frame. SteamVR on the headset loads it
-when it restarts.
 
 ## States
 
