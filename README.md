@@ -12,10 +12,10 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 |---|---|---|
 | Steam Frame | Modules tab, over SSH; on the headset, `LHSync-frame-installer.flatpak` or the install script | supported |
 | Galaxy XR | headset part of `questlhsync-galaxy-xr` | not tested |
-| Quest Pro | Modules tab, over adb (Magisk) | supported |
-| Quest 3 | Modules tab, over adb (Magisk) | not tested |
-| Quest 3S | Modules tab, over adb (Magisk) | not tested |
-| Quest 2 | Modules tab, over adb (Magisk) | not tested |
+| Quest Pro | Modules tab, over USB or network adb (Magisk) | supported |
+| Quest 3 | Modules tab, over USB or network adb (Magisk) | not tested |
+| Quest 3S | Modules tab, over USB or network adb (Magisk) | not tested |
+| Quest 2 | Modules tab, over USB or network adb (Magisk) | not tested |
 
 | Part | Status |
 |---|---|
