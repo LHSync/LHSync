@@ -70,6 +70,22 @@ void HeadsetLink::Choose(const std::string &id) {
   if (!want.empty() && st_.hello && st_.id != want) drop_ = true;
 }
 
+bool HeadsetLink::RequestUpdate(std::string *error) {
+  std::lock_guard<std::mutex> g(m_);
+  if (!st_.hello) {
+    *error = "no headset part is connected";
+    return false;
+  }
+  if (!st_.can_update) {
+    *error = "the headset part does not update itself";
+    return false;
+  }
+  update_from_ = st_.part;
+  st_.update.clear();
+  update_wanted_ = true;
+  return true;
+}
+
 LinkStatus HeadsetLink::Status() const {
   std::lock_guard<std::mutex> g(m_);
   return st_;
@@ -248,8 +264,10 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
     st_.error_code.clear();
     st_.error_text.clear();
     st_.hello = false;
+    st_.can_update = false;
     st_.last_frame = -1;
   }
+  update_wanted_ = false;
   uint32_t addr = 0;
   platform::TcpStream s;
   std::string err;
@@ -317,6 +335,10 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
         end_reason = "write_failed";
         break;
       }
+    }
+    if (update_wanted_.exchange(false) && !s.WriteAll(std::string(kUpdateRequest) + "\n", 1.0)) {
+      end_reason = "write_failed";
+      break;
     }
     if (now - last_rx > cfg_.silent_s) {
       Emit("link.silent", {FNum("silent_s", now - last_rx, 1)});
@@ -410,6 +432,8 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
             st_.module = h.module;
             if (!h.part.empty() || st_.part.empty()) st_.part = HelloPartVersion(h);
             st_.codename = h.codename;
+            st_.can_update = h.update;
+            if (!st_.update.empty() && st_.part != update_from_) st_.update.clear();
             st_.hello = true;
             st_.sessions++;
             st_.state = LinkState::Connected;
@@ -447,8 +471,16 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
             last_stats = rx;
             Emit("headset.stats", {FStr("text", m.text)});
           } else if (m.kind == LineKind::Info) {
+            if (StartsWith(m.text, "update: ")) {
+              std::lock_guard<std::mutex> g(m_);
+              st_.update = m.text.substr(8);
+            }
             Emit("headset.info", {FStr("text", m.text)});
           } else if (m.kind == LineKind::Warning) {
+            if (StartsWith(m.text, "update failed: ")) {
+              std::lock_guard<std::mutex> g(m_);
+              st_.update = m.text;
+            }
             Emit("headset.warning", {FStr("text", m.text)});
           } else {
             if (!m.code.empty()) {

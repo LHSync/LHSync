@@ -15,6 +15,7 @@ struct Command {
     SaveReport,
     Set,            // key, value (JSON text)
     ChooseHeadset,  // id: headset id or "auto"
+    UpdateHeadset,  // the connected headset part updates itself to the latest release
     // App.
     OpenDataFolder,
     OpenLog,

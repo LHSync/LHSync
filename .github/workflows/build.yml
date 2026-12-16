@@ -94,7 +94,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "LHSync.exe --preview exit code $LASTEXITCODE" }
           $n = @(Get-ChildItem previews -Filter *.png).Count
           "previews: $n"
-          if ($n -ne 73) { throw "LHSync.exe --preview wrote $n PNG files, 73 expected" }
+          if ($n -ne 74) { throw "LHSync.exe --preview wrote $n PNG files, 74 expected" }
       - name: Upload the page previews
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -251,7 +251,7 @@ jobs:
         run: sh installer/appimage/build.sh build/packaging/AppDir build/packaging/out/LHSync-x86_64.AppImage build/packaging/tools
       - name: Release check (AppImage)
         run: python3 tools/package.py check --appimage-list build/packaging/out/appimage-files.txt
-      - name: Start the AppImage (version, 73 page previews with the bundled font)
+      - name: Start the AppImage (version, 74 page previews with the bundled font)
         shell: bash
         run: |
           set -eu
@@ -268,7 +268,7 @@ jobs:
           SDL_VIDEODRIVER=dummy build/packaging/extract/squashfs-root/AppRun --preview build/packaging/appimage-previews
           n=$(find build/packaging/appimage-previews -name '*.png' | wc -l)
           echo "previews: $n"
-          if [ "$n" -ne 73 ]; then echo "AppRun --preview wrote $n PNG files, 73 expected" >&2; exit 1; fi
+          if [ "$n" -ne 74 ]; then echo "AppRun --preview wrote $n PNG files, 74 expected" >&2; exit 1; fi
       - name: Upload the AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -369,6 +369,8 @@ jobs:
         run: |
           Copy-Item build/packaging/installer/LHSync-Setup.exe release/
           Copy-Item build/packaging/linux/LHSync-x86_64.AppImage release/
+          # The Steam Frame's curl | sh installer; installed on the headset as its updater (update.sh).
+          Copy-Item headsets/frame/device/package/update.sh release/LHSync-frame-install.sh
           Get-ChildItem release | Format-Table Name, Length
       - name: Scan gate 1 (Microsoft Defender)
         shell: pwsh

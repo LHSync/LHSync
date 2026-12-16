@@ -132,6 +132,7 @@ static void device_info(void) {
   ident.module = "v" LHSYNC_PART_VERSION;
   ident.part = LHSYNC_PART_VERSION;
   ident.codename = codename;
+  ident.update = hs_updater() != NULL;
 }
 
 static char cameras_read[64]; /* the reader's last "U" line, "" before one */
@@ -177,7 +178,8 @@ static const char *peers(void) {
 }
 
 /* ---------------------------------------------------------------- self-check */
-/* Runs hs_self_check, called once more after a repair. Lines go to out. Returns 0 unless a fault remains. */
+/* Runs hs_self_check, called once more after a repair. Lines go to out: a repair or a note as "I", a fault as "E".
+ * Returns 0 unless a fault remains. */
 static int self_check(void (*out)(const char *fmt, ...)) {
   char msg[480];
   for (int i = 0; i < 2; i++) {
@@ -191,6 +193,7 @@ static int self_check(void (*out)(const char *fmt, ...)) {
       out("E %s", msg);
       return -1;
     }
+    if (msg[0]) out("I %s", msg);
     return 0;
   }
   return 0;
@@ -320,6 +323,99 @@ static void pump(void) {
   }
 }
 
+/* ---------------------------------------------------------------- the updater */
+/* hs_updater's script runs on a PC's "R update"; each line it prints goes to the clients as "I update: <line>", a
+ * failure as "W update failed: <its last line>". With --detach the script hands the install to a systemd user unit of
+ * its own, which stops and restarts this service. */
+static pid_t updater;
+static int updater_fd = -1;
+static char ubuf[512], ulast[300];
+static size_t ulen;
+
+static void start_update(void) {
+  const char *script = hs_updater();
+  if (!script) {
+    say("W update failed: this headset part cannot update itself");
+    return;
+  }
+  if (updater > 0) {
+    say("I update: already running");
+    return;
+  }
+  int p[2];
+  if (pipe(p)) {
+    say("W update failed: pipe: %s", strerror(errno));
+    return;
+  }
+  pid_t pid = fork();
+  if (pid == 0) {
+    int nul = open("/dev/null", O_RDONLY);
+    if (nul >= 0) dup2(nul, 0);
+    dup2(p[1], 1);
+    dup2(p[1], 2);
+    for (int fd = 3; fd < 1024; fd++) close(fd);
+    signal(SIGPIPE, SIG_DFL);
+    execl("/bin/sh", "sh", script, "--detach", (char *)NULL);
+    _exit(127);
+  }
+  close(p[1]);
+  if (pid < 0) {
+    close(p[0]);
+    say("W update failed: fork: %s", strerror(errno));
+    return;
+  }
+  updater = pid;
+  updater_fd = p[0];
+  fcntl(updater_fd, F_SETFL, O_NONBLOCK);
+  ulen = 0;
+  ulast[0] = 0;
+  logi("update: sh %s --detach started", script);
+}
+
+static void update_line(const char *ln, size_t len) {
+  while (len && (ln[len - 1] == '\r' || ln[len - 1] == ' ')) len--;
+  if (!len) return;
+  snprintf(ulast, sizeof ulast, "%.*s", (int)len, ln);
+  say("I update: %s", ulast);
+}
+
+/* The updater's output to the clients, whole lines; at its end the rest, and the pipe is closed. */
+static void pump_update(void) {
+  for (;;) {
+    ssize_t n = read(updater_fd, ubuf + ulen, sizeof ubuf - ulen);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+    if (n <= 0) {
+      update_line(ubuf, ulen);
+      close(updater_fd);
+      updater_fd = -1;
+      return;
+    }
+    ulen += n;
+    size_t s = 0;
+    for (size_t i = 0; i < ulen; i++)
+      if (ubuf[i] == '\n') {
+        update_line(ubuf + s, i - s);
+        s = i + 1;
+      }
+    if (s == 0 && ulen == sizeof ubuf) s = ulen, update_line(ubuf, ulen); /* a line longer than the buffer */
+    memmove(ubuf, ubuf + s, ulen - s);
+    ulen -= s;
+  }
+}
+
+/* The updater's exit, after its output. */
+static void reap_update(void) {
+  if (updater <= 0 || updater_fd >= 0) return;
+  int st;
+  if (waitpid(updater, &st, WNOHANG) != updater) return;
+  updater = 0;
+  if (WIFEXITED(st) && !WEXITSTATUS(st)) return;
+  if (ulast[0])
+    say("W update failed: %s", ulast);
+  else
+    say("W update failed: exit status %d", WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+}
+
 /* ---------------------------------------------------------------- main */
 static volatile sig_atomic_t quit;
 static void on_term(int s) {
@@ -409,7 +505,7 @@ static void accept_client(int ts, double now) {
   }
 }
 
-/* Client input: clock round trips. */
+/* Client input: clock round trips, update requests. */
 static void read_client(int i, double now) {
   struct client *c = &cl[i];
   ssize_t n = recv(c->fd, c->in + c->ilen, sizeof c->in - c->ilen - 1, MSG_DONTWAIT);
@@ -430,6 +526,8 @@ static void read_client(int i, double now) {
       char r[96];
       int k = ll_pong(r, sizeof r, seq, pc, t);
       if (k > 0) cl_queue(c, r, (size_t)k);
+    } else if (ll_is_update_request(c->in + s)) {
+      start_update();
     }
     s = j + 1;
   }
@@ -454,14 +552,18 @@ int main(int argc, char **argv) {
   self_check(say);
   double idle_since = 0;
   while (!quit) {
-    struct pollfd pf[3 + MAXC];
+    struct pollfd pf[4 + MAXC];
     int np = 0;
     pf[np++] = (struct pollfd){ts, POLLIN, 0};
     pf[np++] = (struct pollfd){us, POLLIN, 0};
-    int cpi = -1;
+    int cpi = -1, upi = -1;
     if (child_fd >= 0) {
       cpi = np;
       pf[np++] = (struct pollfd){child_fd, POLLIN, 0};
+    }
+    if (updater_fd >= 0) {
+      upi = np;
+      pf[np++] = (struct pollfd){updater_fd, POLLIN, 0};
     }
     int c0 = np;
     for (int i = 0; i < ncl; i++) pf[np++] = (struct pollfd){cl[i].fd, POLLIN | (cl[i].olen ? POLLOUT : 0), 0};
@@ -486,6 +588,8 @@ int main(int argc, char **argv) {
       }
     if (cpi >= 0 && (pf[cpi].revents & (POLLIN | POLLHUP))) pump();
     reap();
+    if (upi >= 0 && updater_fd >= 0 && (pf[upi].revents & (POLLIN | POLLHUP))) pump_update();
+    reap_update();
     for (int i = 0; i < ncl; i++) cl_flush(i);
 
     if (ncl) {

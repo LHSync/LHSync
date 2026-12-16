@@ -18,6 +18,7 @@ struct ll_identity {
   const char *module;   /* the module= value */
   const char *part;     /* the part= value */
   const char *codename; /* the codename= value; empty or NULL: no codename field */
+  int update;           /* 1: the part updates itself on "R update"; the hello says update=1 */
 };
 
 /* Replaces every space and tab of s with '_'. */
@@ -29,7 +30,8 @@ int ll_discovery_reply(char *b, size_t n, const struct ll_identity *id, int tcp_
 /* 1 when the datagram d (len bytes) is a discovery query: it starts with "QLHS?". */
 int ll_is_discovery_query(const char *d, size_t len);
 
-/* "H QuestLHSync 1 serial=<serial> model=<model> fw=<fw> module=<module> part=<part>[ codename=<codename>]\n" */
+/* "H QuestLHSync 1 serial=<serial> model=<model> fw=<fw> module=<module> part=<part>[ codename=<codename>][ update=1]\n"
+ */
 int ll_hello(char *b, size_t n, const struct ll_identity *id);
 
 /* "C <len> <name>\n", followed on the link by len bytes of calibration payload. */
@@ -53,6 +55,9 @@ int ll_parse_ping(const char *line, unsigned *seq, long long *pc_ns);
 
 /* "Q <seq> <pc_ns> <mono_ns>\n" */
 int ll_pong(char *b, size_t n, unsigned seq, long long pc_ns, long long mono_ns);
+
+/* 1 when the client line (without '\n') is "R update": the PC asks the part to update itself. */
+int ll_is_update_request(const char *line);
 
 #ifdef __cplusplus
 }

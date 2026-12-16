@@ -121,14 +121,15 @@ def headset_outputs():
 
 def release_files():
     """Names of the release files: the installer, the zip, the AppImage, every headset part and every on-headset
-    installer, sorted."""
+    installer (install.on_headset: a name or a list of names), sorted."""
     names = {SETUP_NAME, WINDOWS_ZIP, APPIMAGE_NAME}
     for _, m in manifests():
         if "build" in m and m["build"].get("output"):
             names.add(m["build"]["output"])
         on_headset = m.get("install", {}).get("on_headset")
-        if on_headset:
-            names.add(on_headset)
+        if isinstance(on_headset, str):
+            on_headset = [on_headset]
+        names.update(n for n in on_headset or [] if n)
     return sorted(names)
 
 

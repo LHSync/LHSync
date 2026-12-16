@@ -477,6 +477,36 @@ TEST_CASE("service: station source order; channel and generation from the host's
   CheckNoPrivateText(dir);
 }
 
+TEST_CASE("service: update_headset asks a part that updates itself; its update lines reach the status") {
+  std::string dir = TempDir("update"), ep = Endpoint("update");
+  FakeHeadset hs;
+  FakeHeadsetConfig cfg;
+  cfg.serial = kHeadsetSerial;
+  cfg.model = "Model Two";
+  cfg.part = "2.0.0";
+  cfg.update = true;
+  std::string err;
+  REQUIRE_MESSAGE(hs.Start(cfg, &err), err);
+  FakeHost host(Streamed());
+  Service svc(host, Options(dir, ep, hs.udp_port()));
+  REQUIRE(svc.Start(&err));
+  Client c;
+  REQUIRE(c.Connect(ep));
+  auto headset = [&](const char *key) { return c.status.get("headset")->get(key); };
+  REQUIRE(c.WaitFor([&] { return c.status.get("headset") && headset("updatable")->b; }, 10));
+  CHECK(headset("update")->s.empty());
+  CHECK(ReplyOk(c.Command("update_headset")));
+  CHECK(c.WaitFor([&] { return hs.update_requests() == 1 && c.HasEvent("headset.update_requested"); }, 3));
+  hs.Send("I update: downloading LHSync 2.1.0 (installed: 2.0.0)");
+  CHECK(c.WaitFor([&] { return headset("update")->s == "downloading LHSync 2.1.0 (installed: 2.0.0)"; }, 3));
+  hs.Send("I lhsight ready");
+  hs.Send("W update failed: SHA256SUMS of v2.1.0 lists no LHSync-frame.tar.gz");
+  CHECK(c.WaitFor(
+      [&] { return headset("update")->s == "update failed: SHA256SUMS of v2.1.0 lists no LHSync-frame.tar.gz"; }, 3));
+  CHECK(hs.update_requests() == 1);
+  svc.Stop();
+}
+
 TEST_CASE("service: every command and its reply; set for each key") {
   std::string dir = TempDir("commands"), ep = Endpoint("commands");
   FakeHeadset hs;
@@ -517,6 +547,10 @@ TEST_CASE("service: every command and its reply; set for each key") {
   CHECK(ReplyOk(c.Command("choose_headset", "\"headset\":\"" + id + "\"")));
   CHECK(ReplyOk(c.Command("choose_headset", "\"id\":\"auto\"")));
   CHECK_FALSE(ReplyOk(c.Command("choose_headset", "\"headset\":\"LHB-00000001\"")));
+  JVal no_update = c.Command("update_headset");
+  CHECK_FALSE(ReplyOk(no_update));
+  CHECK(no_update.get("error")->s == "the headset part does not update itself");
+  CHECK(hs.update_requests() == 0);
   JVal unknown = c.Command("fly");
   CHECK_FALSE(ReplyOk(unknown));
   CHECK(unknown.get("error")->s == "unknown command fly");

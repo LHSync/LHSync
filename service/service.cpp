@@ -681,6 +681,9 @@ struct Service::Impl : HostPoseSink, EventSink {
         link->Choose(id);
         Emit("headset.chosen", {FStr("id", id), FStr("streamer", hmd.streamer)});
       }
+    } else if (c.cmd == "update_headset") {
+      ok = link->RequestUpdate(&err);
+      if (ok) Emit("headset.update_requested", {FStr("id", link->Status().id)});
     } else {
       ok = false;
       err = c.cmd.empty() ? "cmd is missing" : "unknown command " + c.cmd;

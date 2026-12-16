@@ -1,7 +1,11 @@
 #!/bin/sh
-# LHSync for the Steam Frame.
+# LHSync for the Steam Frame. --keep-steamvr: a running SteamVR on the headset is not restarted; it loads the new
+# lhsync_frame driver when it restarts or the Frame reboots (the updater, update.sh, passes it).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
+KEEP_STEAMVR=0
+[ "${1:-}" = --keep-steamvr ] && KEEP_STEAMVR=1
+VERSION=$(cat "$HERE/VERSION")
 DEST=$HOME/.local/share/lhsync
 UNIT=$HOME/.config/systemd/user/lhsync.service
 OLD_DEST=$HOME/.local/share/questlhsync
@@ -31,14 +35,21 @@ put() { cp "$HERE/$1" "$DEST/$1.new" && chmod "$2" "$DEST/$1.new" && mv -f "$DES
 put lhsyncd 755
 put lhsync_frame/driver.vrdrivermanifest 644
 put lhsync_frame/bin/linuxarm64/driver_lhsync_frame.so 755
+put update.sh 755
+put VERSION 644
 cp "$HERE/lhsync.service" "$UNIT"
 
 "$VRPATHREG" adddriver "$DEST/lhsync_frame" >/dev/null 2>&1 || { echo "vrpathreg adddriver failed" >&2; exit 1; }
 systemctl --user daemon-reload
 systemctl --user enable --now lhsync.service
-echo "lhsyncd installed in $DEST and running"
+echo "lhsyncd $VERSION installed in $DEST and running"
 if systemctl --user is-active --quiet steamvr.service; then
-  echo "restarting SteamVR on the headset to load the lhsync_frame driver"
-  systemctl --user restart steamvr.service
+  if [ "$KEEP_STEAMVR" -eq 1 ]; then
+    echo "SteamVR on the headset keeps the previous lhsync_frame driver: LHSync $VERSION is complete when SteamVR on" \
+      "the headset restarts or the Frame reboots"
+  else
+    echo "restarting SteamVR on the headset to load the lhsync_frame driver"
+    systemctl --user restart steamvr.service
+  fi
 fi
 echo "done: start SteamVR on the PC"
