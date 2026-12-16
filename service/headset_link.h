@@ -46,8 +46,7 @@ struct LinkStatus {
   std::string picked_by;
   std::string error_code, error_text;  // link error: an E line with a code, or a calibration payload not used
   bool can_update = false;     // the session's part updates itself on RequestUpdate (its hello says update=1)
-  std::string update;          // the part's last update line: "<text>" of "I update: <text>", or the text of a
-                               // "W update failed: ..." line; kept across sessions until a hello with another version
+  std::string update;          // last "I update:" text or "W update failed:" line; a new part version clears it
   double connected_at = -1;    // s, service clock
   double last_frame = -1;      // s, service clock, newest F line
   double search_since = -1;    // s, service clock, start of the current search; < 0 while not searching

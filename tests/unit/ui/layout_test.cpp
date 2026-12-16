@@ -357,6 +357,26 @@ TEST_CASE("modules: an added module with a note, a folder that is no module, sta
     for (const char *b : {"Install", "Update", "Reinstall"})
       CHECK_MESSAGE((r2.FindText(b) != nullptr) == (k.button && std::string(k.button) == b), k.sample << " " << b);
   }
+
+  // The part's update line: the description of its row, cut 16 before the version.
+  PageModel pm;
+  for (auto &s : lhsync::pages::PreviewSamples("2.0.0"))
+    if (s.name == "modules_self_update") pm = s.model;
+  PageApp a;
+  a.ui.tab = lhsync::pages::kTabModules;
+  RecordingCanvas r3 = Rec();
+  Render(r3, a, pm);
+  const DrawOp *v = r3.FindText("1.28 running");
+  const DrawOp *d = r3.FindText(pm.status.part_update);
+  REQUIRE(v);
+  REQUIRE(d);
+  CHECK(d->type == Type::Caption);
+  CHECK(d->x + r3.MeasureText(d->text, d->type) > v->x);  // the sample's line is longer than the row
+  REQUIRE(d > &r3.ops().front());
+  const DrawOp &clip = *(d - 1);
+  CHECK(clip.kind == DrawOp::PushClip);
+  CHECK(clip.rect.Right() == doctest::Approx(v->x - r3.MeasureText(v->text, v->type) - 16));
+  CHECK((d + 1)->kind == DrawOp::PopClip);
 }
 
 TEST_CASE("every preview sample renders without a missing string") {

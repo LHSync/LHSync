@@ -369,7 +369,7 @@ jobs:
         run: |
           Copy-Item build/packaging/installer/LHSync-Setup.exe release/
           Copy-Item build/packaging/linux/LHSync-x86_64.AppImage release/
-          # The Steam Frame's curl | sh installer; installed on the headset as its updater (update.sh).
+          # The curl | sh installer of headsets/frame; installed on the headset as its updater (update.sh).
           Copy-Item headsets/frame/device/package/update.sh release/LHSync-frame-install.sh
           Get-ChildItem release | Format-Table Name, Length
       - name: Scan gate 1 (Microsoft Defender)

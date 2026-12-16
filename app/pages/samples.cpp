@@ -368,13 +368,16 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     out.push_back(std::move(s));
   }
   {
-    // A Steam Frame on the network whose headset part updates itself, older than this app.
+    // A headset on the network whose headset part updates itself, older than this app; its update failed.
     Sample s = modules("self_update");
     s.model.status.received = true;
-    s.model.status.headset_model = "Steam Frame";
+    s.model.status.headset_model = ModelOf("ssh_script");
     s.model.status.part_version = "1.28";
     s.model.status.part_ships = app_version;
     s.model.status.part_updatable = true;
+    s.model.status.part_update =
+        "update failed: LHSync-frame.tar.gz: SHA-256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855, "
+        "SHA256SUMS lists 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
     s.model.status.warnings.push_back("part_old");
     out.push_back(std::move(s));
   }

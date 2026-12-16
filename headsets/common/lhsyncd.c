@@ -324,9 +324,8 @@ static void pump(void) {
 }
 
 /* ---------------------------------------------------------------- the updater */
-/* hs_updater's script runs on a PC's "R update"; each line it prints goes to the clients as "I update: <line>", a
- * failure as "W update failed: <its last line>". With --detach the script hands the install to a systemd user unit of
- * its own, which stops and restarts this service. */
+/* "R update" runs `sh <hs_updater()> --detach`; its lines go to the clients as "I update: <line>", a failure as
+ * "W update failed: <last line>". */
 static pid_t updater;
 static int updater_fd = -1;
 static char ubuf[512], ulast[300];

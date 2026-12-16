@@ -366,17 +366,14 @@ int hs_self_check(char *msg, size_t n) {
     snprintf(msg, n, "xrservice_down XRService (the headset's tracking) is not running");
     return -1;
   }
-  /* An install after SteamVR loaded the driver (the updater keeps SteamVR running): SteamVR runs the previous driver
-   * until it restarts. Said at each check while it holds, and once when it no longer does. */
+  /* A driver file newer than the socket: SteamVR on the headset runs the previous driver. */
   static int stale_said;
   if (!stat(so, &lib) && newer(&lib.st_mtim, &sock.st_mtim)) {
     stale_said = 1;
-    snprintf(msg, n,
-             "update: LHSync %s is installed; it is complete when SteamVR on the headset restarts or the Frame reboots",
-             LHSYNC_PART_VERSION);
+    snprintf(msg, n, "update: LHSync %s installed; restart SteamVR on the headset to load it", LHSYNC_PART_VERSION);
   } else if (stale_said) {
     stale_said = 0;
-    snprintf(msg, n, "update: LHSync %s runs; SteamVR on the headset loaded its driver", LHSYNC_PART_VERSION);
+    snprintf(msg, n, "update: SteamVR on the headset loaded LHSync %s", LHSYNC_PART_VERSION);
   }
   return 0;
 }
