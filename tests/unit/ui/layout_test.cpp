@@ -391,7 +391,93 @@ TEST_CASE("every preview sample renders without a missing string") {
     CHECK(std::find(names.begin(), names.end(), s.name) == names.end());
     names.push_back(s.name);
   }
-  // 15 states x 3 tabs, 7 message bars and one with several, dialog, headset open, monado, events, stations closed, the
-  // 2 reasons without a service, 14 states of the Modules tab.
-  CHECK(names.size() == 45 + 8 + 5 + 2 + 14);
+  // 15 states x 3 tabs, 8 message bars and one with several, dialog, headset open, monado, events, stations closed, 3
+  // states of the controller relay row, the 2 reasons without a service, 14 states of the Modules tab.
+  CHECK(names.size() == 45 + 9 + 5 + 3 + 2 + 14);
+}
+
+namespace {
+
+bool HasText(const RecordingCanvas &rc, const std::string &s) {
+  for (auto &op : rc.ops())
+    if (op.kind == DrawOp::Text && op.text == s) return true;
+  return false;
+}
+
+void SetRelay(PageModel &m, bool on, const char *part) {
+  lhsync::JVal v;
+  v.t = lhsync::JVal::Bool;
+  v.b = on;
+  auto &o = m.status.settings.o;
+  o.erase(std::remove_if(o.begin(), o.end(), [](const auto &kv) { return kv.first == "controller_relay"; }), o.end());
+  o.push_back({"controller_relay", v});
+  m.status.relay_part = part;
+}
+
+}  // namespace
+
+TEST_CASE("settings: the controller relay row shows with a part that takes controllers, and while the setting is on") {
+  const std::string title = "Use lighthouse controllers in the headset's dashboard";
+  const std::string no_key = "The headset part has no relay key. Use Install over SSH on the Modules tab.";
+  const std::string refused =
+      "The headset part holds another PC's relay key. Use Install over SSH on the Modules tab.";
+  const std::string none = "The connected headset part takes no controllers.";
+  PageModel m = Fixture("status_aligned.json");
+  PageApp app;
+  app.ui.tab = lhsync::pages::kTabSettings;
+  RecordingCanvas rc = Rec();
+
+  // A status without the relay object, and a part without the relay: no row.
+  Render(rc, app, m);
+  CHECK_FALSE(HasText(rc, title));
+  CHECK(FindTextAt(rc, "Headset", 80, 667));
+  SetRelay(m, false, "none");
+  Render(rc, app, m);
+  CHECK_FALSE(HasText(rc, title));
+  CHECK(FindTextAt(rc, "Headset", 80, 667));
+
+  // A part that takes controllers: the row after the toggles, off; Headset and Room one row lower.
+  for (const char *part : {"no_key", "offered", "refused", "ready"}) {
+    SetRelay(m, false, part);
+    Render(rc, app, m);
+    INFO(part);
+    CHECK(HasCard(rc, 624));
+    CHECK(FindTextAt(rc, title, 80, 667));
+    CHECK(FindTextAt(rc, "Off", 1132, 667));
+    CHECK(FindTextAt(rc, "Headset", 80, 745));
+    CHECK(HasCard(rc, 780));
+    CHECK_FALSE(HasText(rc, no_key));
+    CHECK_FALSE(HasText(rc, refused));
+  }
+
+  // On: a line under the title while the part takes no lines of this PC.
+  SetRelay(m, true, "ready");
+  Render(rc, app, m);
+  CHECK(HasText(rc, title));
+  CHECK(FindTextAt(rc, "On", 1132, 667));
+  for (const std::string &line : {no_key, refused, none}) CHECK_FALSE(HasText(rc, line));
+  SetRelay(m, true, "offered");
+  Render(rc, app, m);
+  for (const std::string &line : {no_key, refused, none}) CHECK_FALSE(HasText(rc, line));
+  SetRelay(m, true, "no_key");
+  Render(rc, app, m);
+  CHECK(HasText(rc, title));
+  CHECK(HasText(rc, no_key));
+  SetRelay(m, true, "refused");
+  Render(rc, app, m);
+  CHECK(HasText(rc, refused));
+  SetRelay(m, true, "none");  // the row stays while the setting is on
+  Render(rc, app, m);
+  CHECK(HasText(rc, title));
+  CHECK(HasText(rc, none));
+  m.status.relay_error = "no IVRDriverInput_005 or IVRDriverInput_004 interface";
+  SetRelay(m, true, "ready");
+  Render(rc, app, m);
+  CHECK(HasText(rc, m.status.relay_error));
+  CHECK(NoCodesShown(rc));
+
+  // Under the Monado host: no row.
+  m.host = "monado";
+  Render(rc, app, m);
+  CHECK_FALSE(HasText(rc, title));
 }

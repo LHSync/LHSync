@@ -141,3 +141,49 @@ TEST_CASE("scp and ssh command lines") {
   CHECK_FALSE(ValidFileName("a b.tar.gz"));
   CHECK(ValidScriptPath("LHSync-frame/install.sh"));
 }
+
+TEST_CASE("ssh install: a relay key file goes to the headset with the part") {
+  const std::string file = "LHSync-frame.tar.gz", script = "LHSync-frame/install.sh", target = "deck@192.168.1.20";
+#ifdef _WIN32
+  const std::string path = "D:\\data\\LH Sync & Co\\relay.key";
+#else
+  const std::string path = "/var/lib/lh sync/relay.key";
+#endif
+  SshRelayKey key{path, "--relay-key-file"};
+  CHECK(ValidRelayKey(SshRelayKey()));
+  CHECK(ValidRelayKey(key));
+  CHECK(FileNameOf(path) == "relay.key");
+  CHECK(FileNameOf("relay.key") == "relay.key");
+  CHECK(FileNameOf("a/b\\c.key") == "c.key");
+
+  std::vector<std::string> scp = ScpArgs(file, target, path);
+  REQUIRE(scp.size() == 3);
+  CHECK(scp[0] == file);
+  CHECK(scp[1] == path);
+  CHECK(scp[2] == "deck@192.168.1.20:/tmp/");
+  CHECK(RemoteCommand(file, script, key) ==
+        "(cd /tmp && tar -xzf LHSync-frame.tar.gz && cd LHSync-frame && sh ./install.sh --relay-key-file "
+        "/tmp/relay.key); rm -f /tmp/relay.key");
+  CHECK(ConsoleScript(file, script, target, key) ==
+        "scp \"LHSync-frame.tar.gz\" \"" + path + "\" \"deck@192.168.1.20:/tmp/\" && "
+        "ssh \"-t\" \"deck@192.168.1.20\" "
+        "\"(cd /tmp && tar -xzf LHSync-frame.tar.gz && cd LHSync-frame && sh ./install.sh --relay-key-file "
+        "/tmp/relay.key); rm -f /tmp/relay.key\"");
+  CHECK(ConsoleScript(file, script, target, SshRelayKey()) == ConsoleScript(file, script, target));
+
+  // A path or an option that a command line would read as something else: no script.
+  for (const char *bad : {"relay\".key", "%TEMP%/relay.key", "$HOME/relay.key", "`id`/relay.key", "dir/-relay.key",
+                          "dir/.relay.key", "dir/relay key", "dir/"}) {
+    INFO(bad);
+    CHECK_FALSE(ValidRelayKey(SshRelayKey{bad, "--relay-key-file"}));
+    CHECK(ConsoleScript(file, script, target, SshRelayKey{bad, "--relay-key-file"}).empty());
+  }
+  for (const char *bad : {"relay-key-file", "-k", "--", "--Relay", "--relay key", "--relay;id", ""}) {
+    INFO(bad);
+    CHECK_FALSE(ValidRelayKey(SshRelayKey{path, bad}));
+  }
+  CHECK_FALSE(ValidRelayKey(SshRelayKey{"", "--relay-key-file"}));
+#ifndef _WIN32
+  CHECK_FALSE(ValidRelayKey(SshRelayKey{"/var/lib/a\\b/relay.key", "--relay-key-file"}));
+#endif
+}

@@ -305,3 +305,27 @@ TEST_CASE("scrolling: wheel moves the content, clamps, and keeps the header fixe
   app.Build(m, rc);
   CHECK(app.ui.scroll[0] == 0);
 }
+
+TEST_CASE("settings: the controller relay toggle sets controller_relay") {
+  PageModel m = Fixture("status_aligned.json");
+  PageApp app;
+  app.ui.tab = lhsync::pages::kTabSettings;
+  CHECK(ClickAt(app, m, 1173, 660).empty());  // without the row: the Headset expander
+  CHECK(app.ui.headset_open);
+  app.ui.headset_open = false;
+  m.status.relay_part = "offered";
+  auto c = ClickAt(app, m, 1173, 660);
+  REQUIRE(c.size() == 1);
+  CHECK(c[0].kind == Command::Set);
+  CHECK(c[0].key == "controller_relay");
+  CHECK(c[0].value == "true");
+  CHECK(lhsync::pages::ServiceCommandJson(c[0], 7) ==
+        R"({"type":"command","id":7,"cmd":"set","key":"controller_relay","value":true})");
+  lhsync::JVal on;
+  on.t = lhsync::JVal::Bool;
+  on.b = true;
+  m.status.settings.o.push_back({"controller_relay", on});
+  c = ClickAt(app, m, 1173, 660);
+  REQUIRE(c.size() == 1);
+  CHECK(c[0].value == "false");
+}

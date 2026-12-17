@@ -143,6 +143,12 @@ StatusModel ParseStatus(const JVal &msg) {
   s.recording = B(rec, "on", false);
   s.recording_path = S(rec, "path");
 
+  const JVal *relay = Obj(msg, "relay");
+  s.relay_part = S(relay, "part");
+  s.relay_capture = B(relay, "capture", false);
+  s.relay_error = S(relay, "error");
+  s.relay_hands = I(relay, "hands", 0);
+
   if (const JVal *set = Obj(msg, "settings")) s.settings = *set;
   return s;
 }

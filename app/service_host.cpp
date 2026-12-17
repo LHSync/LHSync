@@ -4,6 +4,7 @@
 
 #include "app/host_facts.h"
 #include "app/pages/page_app.h"
+#include "core/util/files.h"
 #include "core/util/strings.h"
 #include "platform/clock.h"
 #include "platform/paths.h"
@@ -42,6 +43,17 @@ bool ServiceHost::Open(const std::string &path) const {
   return opt_.open ? opt_.open(path) : platform::OpenWithSystem(path);
 }
 
+namespace {
+
+// A file of the data folder; the separator follows the folder text: '\' for a Windows path, else '/'.
+std::string DataFile(const std::string &dir, const char *name) {
+  bool win = dir.find('\\') != std::string::npos;
+  char e = dir.back();
+  return dir + ((e == '\\' || e == '/') ? "" : (win ? "\\" : "/")) + name;
+}
+
+}  // namespace
+
 void ServiceHost::OnCommand(const Command &c) {
   if (pages::IsServiceCommand(c)) {
     if (control_) control_->Send(c);
@@ -52,13 +64,7 @@ void ServiceHost::OnCommand(const Command &c) {
       Open(model_.data_dir);
       break;
     case Command::OpenLog:
-      if (!model_.data_dir.empty()) {
-        // The separator of the folder text: '\' for a Windows path, else '/'.
-        const std::string &d = model_.data_dir;
-        bool win = d.find('\\') != std::string::npos;
-        char e = d.back();
-        Open(d + ((e == '\\' || e == '/') ? "" : (win ? "\\" : "/")) + "lhsync.log");
-      }
+      if (!model_.data_dir.empty()) Open(DataFile(model_.data_dir, "lhsync.log"));
       break;
     case Command::OpenDownloadPage:
       Open(ReleasePageUrl(opt_.repository));
@@ -67,9 +73,19 @@ void ServiceHost::OnCommand(const Command &c) {
       // The folder is made when it is absent: the file manager opens an existing folder.
       if (!opt_.setup.modules_dir.empty() && platform::CreateDirs(opt_.setup.modules_dir)) Open(opt_.setup.modules_dir);
       break;
+    case Command::SetupSshInstall: {
+      // With the controller relay on, the install takes this PC's relay key file to the headset.
+      Command s = c;
+      s.value.clear();
+      if (model_.Setting("controller_relay", false) && !model_.data_dir.empty()) {
+        std::string file = DataFile(model_.data_dir, "relay.key");
+        if (FileExists(file)) s.value = file;
+      }
+      setup_->OnCommand(s);
+      break;
+    }
     case Command::SetupInstall:
     case Command::SetupChooseDevice:
-    case Command::SetupSshInstall:
     case Command::SetupAdbRestart:
       setup_->OnCommand(c);
       break;

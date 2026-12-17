@@ -71,6 +71,14 @@ bool IsScriptPath(const std::string &s) {
   return true;
 }
 
+// "--" and lower-case letters, digits and '-'.
+bool IsOption(const std::string &s) {
+  if (s.size() < 3 || s[0] != '-' || s[1] != '-') return false;
+  for (size_t i = 2; i < s.size(); i++)
+    if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-')) return false;
+  return true;
+}
+
 constexpr size_t kNoteBytes = 120;
 
 }  // namespace
@@ -117,6 +125,7 @@ bool ParseModule(const std::string &json, Module &out, std::string *error) {
     m.file = Str(inst->get("file"));
     m.module_id = Str(inst->get("module_id"));
     m.script = Str(inst->get("script"));
+    m.relay_key = Str(inst->get("relay_key"));
     m.project = Str(inst->get("project"));
     Strings(inst->get("replaces"), m.replaces);
   }
@@ -159,6 +168,8 @@ std::string ModuleFaultOf(const Module &m, const std::string &folder, const std:
       if (mm.codenames.empty()) return "the model " + mm.name + " has no codename";
   } else if (!IsScriptPath(m.script)) {
     return "install.script is not a relative path";
+  } else if (!m.relay_key.empty() && !IsOption(m.relay_key)) {
+    return "install.relay_key is not an option name";
   }
   return std::string();
 }

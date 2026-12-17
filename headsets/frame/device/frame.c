@@ -8,8 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "headset.h"
@@ -174,6 +177,14 @@ const char *hs_updater(void) {
   char dir[PATH_MAX];
   if (exe_dir(dir) || snprintf(path, sizeof path, "%s/update.sh", dir) >= (int)sizeof path) return NULL;
   return access(path, R_OK) ? NULL : path;
+}
+
+/* relay.key next to lhsyncd (install.sh --relay-key puts it there). */
+const char *hs_relay_key(void) {
+  static char path[PATH_MAX + 16];
+  char dir[PATH_MAX];
+  if (exe_dir(dir) || snprintf(path, sizeof path, "%s/relay.key", dir) >= (int)sizeof path) return NULL;
+  return path;
 }
 
 /* 1 when a process runs whose command (file name of the first word of /proc/<pid>/cmdline) is name. */
@@ -376,4 +387,51 @@ int hs_self_check(char *msg, size_t n) {
     snprintf(msg, n, "update: SteamVR on the headset loaded LHSync %s", LHSYNC_PART_VERSION);
   }
   return 0;
+}
+
+/* ---------------------------------------------------------------- controller relay */
+#define RELAY_RETRY_S 1.0 /* s until the driver's socket is tried again */
+
+static int relay_fd = -1; /* connection to the lhsync_frame driver for relay lines; -1 none */
+static double relay_retry_at;
+
+static double mono_s(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* Connects to the driver's socket and sends the request "R". Returns the fd, or -1. */
+static int relay_connect(void) {
+  struct sockaddr_un a;
+  struct stat st;
+  char path[sizeof a.sun_path];
+  if (!socket_present(path, sizeof path, &st)) return -1;
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (fd < 0) return -1;
+  memset(&a, 0, sizeof a);
+  a.sun_family = AF_UNIX;
+  memcpy(a.sun_path, path, sizeof a.sun_path);
+  if (connect(fd, (struct sockaddr *)&a, sizeof a) || send(fd, "R\n", 2, MSG_NOSIGNAL) != 2) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+/* The line goes to the lhsync_frame driver; a line the socket does not take whole ends the connection. */
+void hs_relay_line(const char *line, size_t len) {
+  if (relay_fd < 0) {
+    double now = mono_s();
+    if (now < relay_retry_at) return;
+    relay_retry_at = now + RELAY_RETRY_S;
+    relay_fd = relay_connect();
+    if (relay_fd < 0) return;
+  }
+  if (send(relay_fd, line, len, MSG_DONTWAIT | MSG_NOSIGNAL) != (ssize_t)len) hs_relay_end();
+}
+
+void hs_relay_end(void) {
+  if (relay_fd >= 0) close(relay_fd);
+  relay_fd = -1;
 }

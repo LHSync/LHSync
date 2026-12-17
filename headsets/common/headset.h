@@ -36,4 +36,13 @@ int hs_self_check(char *msg, size_t n);
 /* Path of the part's update script, run on "R update"; NULL: none. */
 const char *hs_updater(void);
 
+/* Path of the relay key file (relay_lines.h); NULL: the headset takes no controller relay. */
+const char *hs_relay_key(void);
+
+/* One relay line of the paired PC (len bytes, ending in a line feed), its code removed, for the headset's runtime. */
+void hs_relay_line(const char *line, size_t len);
+
+/* The relay lines ended: the PC left, or its lines are refused. */
+void hs_relay_end(void);
+
 #endif

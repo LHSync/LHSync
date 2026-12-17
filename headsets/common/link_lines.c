@@ -19,7 +19,7 @@ int ll_discovery_reply(char *b, size_t n, const struct ll_identity *id, int tcp_
 
 int ll_is_discovery_query(const char *d, size_t len) { return len >= 5 && !memcmp(d, "QLHS?", 5); }
 
-int ll_hello(char *b, size_t n, const struct ll_identity *id) {
+int ll_hello(char *b, size_t n, const struct ll_identity *id, int input, const char *nonce) {
   int k = snprintf(b, n, "H QuestLHSync 1 serial=%s model=%s fw=%s module=%s part=%s", id->serial, id->model, id->fw,
                    id->module, id->part);
   if (fits(k, n) < 0) return -1;
@@ -30,6 +30,16 @@ int ll_hello(char *b, size_t n, const struct ll_identity *id) {
   }
   if (id->update) {
     int m = snprintf(b + k, n - (size_t)k, " update=1");
+    if (fits(m, n - (size_t)k) < 0) return -1;
+    k += m;
+  }
+  if (input >= 0) {
+    int m = snprintf(b + k, n - (size_t)k, " input=%d", input ? 1 : 0);
+    if (fits(m, n - (size_t)k) < 0) return -1;
+    k += m;
+  }
+  if (nonce && nonce[0]) {
+    int m = snprintf(b + k, n - (size_t)k, " nonce=%s", nonce);
     if (fits(m, n - (size_t)k) < 0) return -1;
     k += m;
   }

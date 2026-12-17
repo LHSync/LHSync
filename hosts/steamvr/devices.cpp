@@ -36,6 +36,37 @@ bool OpenVrDeviceProps::Int32(uint32_t index, vr::ETrackedDeviceProperty prop, i
   return true;
 }
 
+bool OpenVrDeviceProps::Float(uint32_t index, vr::ETrackedDeviceProperty prop, float *out) {
+  auto *p = vr::VRProperties();
+  if (!p) return false;
+  auto c = p->TrackedDeviceToPropertyContainer(index);
+  if (c == vr::k_ulInvalidPropertyContainer) return false;
+  vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+  float v = p->GetFloatProperty(c, prop, &e);
+  if (e != vr::TrackedProp_Success) return false;
+  *out = v;
+  return true;
+}
+
+bool OpenVrDeviceProps::Bool(uint32_t index, vr::ETrackedDeviceProperty prop, bool *out) {
+  auto *p = vr::VRProperties();
+  if (!p) return false;
+  auto c = p->TrackedDeviceToPropertyContainer(index);
+  if (c == vr::k_ulInvalidPropertyContainer) return false;
+  vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+  bool v = p->GetBoolProperty(c, prop, &e);
+  if (e != vr::TrackedProp_Success) return false;
+  *out = v;
+  return true;
+}
+
+uint64_t OpenVrDeviceProps::Container(uint32_t index) {
+  auto *p = vr::VRProperties();
+  if (!p) return 0;
+  auto c = p->TrackedDeviceToPropertyContainer(index);
+  return c == vr::k_ulInvalidPropertyContainer ? 0 : (uint64_t)c;
+}
+
 Generation StationGeneration(const std::string &model_number) {
   return model_number.find("V2-X") != std::string::npos ? Generation::V1 : Generation::V2;
 }
@@ -50,6 +81,10 @@ int StationChannel(const std::string &mode_label) {
   return ch >= 1 && ch <= 16 ? ch : 0;
 }
 
+Devices::Devices(DeviceProps &props) : props_(props) {
+  for (auto &b : battery_) b.store(-1.f, std::memory_order_relaxed);
+}
+
 void Devices::Frame() {
   if (frame_++ % kScanEvery == 0) Scan();
 }
@@ -62,7 +97,11 @@ void Devices::Scan() {
       k = kind(i);
     }
     if (k == DeviceKind::Station) ReadStation(i);
-    else if (k == DeviceKind::Tracked) ReadReceiver(i);
+    else if (k == DeviceKind::Tracked) {
+      ReadReceiver(i);
+      bool controller = info_[i].device_class == vr::TrackedDeviceClass_Controller;
+      if (controller && read_controllers_.load(std::memory_order_relaxed)) ReadController(i);
+    }
   }
 }
 
@@ -101,6 +140,24 @@ void Devices::ReadReceiver(uint32_t i) {
   std::string r = props_.String(i, vr::Prop_ConnectedWirelessDongle_String);
   std::lock_guard<std::mutex> g(receiver_m_);
   receiver_[i] = r;
+}
+
+void Devices::ReadController(uint32_t i) {
+  float level = -1;
+  bool charging = false;
+  if (!props_.Float(i, vr::Prop_DeviceBatteryPercentage_Float, &level)) level = -1;
+  props_.Bool(i, vr::Prop_DeviceIsCharging_Bool, &charging);
+  battery_[i].store(level, std::memory_order_relaxed);
+  charging_[i].store(charging, std::memory_order_relaxed);
+  container_[i].store(props_.Container(i), std::memory_order_release);
+  int32_t role = vr::TrackedControllerRole_Invalid;
+  if (props_.Int32(i, vr::Prop_ControllerRoleHint_Int32, &role)) role_[i].store(role, std::memory_order_release);
+}
+
+int Devices::hand_of(uint32_t index) const {
+  if (kind(index) != DeviceKind::Tracked) return -1;
+  int role = role_[index].load(std::memory_order_acquire);
+  return role == vr::TrackedControllerRole_LeftHand ? 0 : role == vr::TrackedControllerRole_RightHand ? 1 : -1;
 }
 
 std::string Devices::receiver(uint32_t index) const {

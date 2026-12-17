@@ -51,6 +51,7 @@ when it restarts.
 | 1.0 base stations | not tested |
 | Base stations from the OpenHouse room | supported |
 | Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | supported |
+| Controller relay to the Steam Frame | not tested |
 | Lighthouse-tracked headsets | not supported: LHSync stays off |
 
 ## States
@@ -65,6 +66,19 @@ when it restarts.
 
 **Realign** drops the alignment and searches again. **Save report** on the Status tab writes the last 10 minutes,
 the log and the settings to a zip file in `%LOCALAPPDATA%\LHSync\reports`.
+
+## Controller relay
+
+Off by default. On a Steam Frame it shows the PC's lighthouse controllers that report a hand (Index controllers) in the
+SteamVR on the headset: they point at its dashboard, click, scroll and open it with the system button.
+
+1. On the **Settings** tab, switch on **Use lighthouse controllers in the headset's dashboard**. The row is there
+   while a Steam Frame with this version's headset part is connected.
+2. On the **Modules** tab, run **Install over SSH**. It stores this PC's relay key on the headset.
+3. Restart SteamVR on the PC.
+
+The headset takes controllers only from the PC whose relay key it holds. The lines are not encrypted. The key stays
+on the headset until `~/.local/share/lhsync/relay.key` is deleted or the headset part is uninstalled.
 
 ## Network
 

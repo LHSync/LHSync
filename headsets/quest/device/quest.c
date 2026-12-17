@@ -43,6 +43,12 @@ int hs_self_check(char *msg, size_t n) {
 /* The Magisk module is updated from the PC's Modules tab, over adb. */
 const char *hs_updater(void) { return NULL; }
 
+const char *hs_relay_key(void) { return NULL; }
+
+void hs_relay_line(const char *line, size_t len) { (void)line, (void)len; }
+
+void hs_relay_end(void) {}
+
 /* The newest file of at least 1000 bytes in CAL_ONLINE, else CAL_FACTORY. Returns 1 when it is readable. */
 static int calibration(char *path, size_t n) {
   DIR *d = opendir(CAL_ONLINE);

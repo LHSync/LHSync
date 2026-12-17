@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -23,6 +24,7 @@
 #include "headset.h"
 #include "link_lines.h"
 #include "peers.h"
+#include "relay_lines.h"
 
 #define TCP_PORT LL_TCP_PORT
 #define UDP_PORT LL_UDP_PORT
@@ -33,6 +35,8 @@
 #define KILL_AFTER_S 3         /* s from SIGTERM to SIGKILL of the reader */
 #define RETRY_S 5              /* s until a capture start is tried again */
 #define PEERS_EVERY_S 1.0      /* s between peer scans */
+#define RELAY_KEY_EVERY_S 1.0  /* s between looks at the relay key file */
+#define RELAY_NONCE_EVERY_S 1.0 /* s between the nonces of a client; a relay line is taken under the last two */
 
 static void logi(const char *fmt, ...) {
   char b[512];
@@ -63,11 +67,25 @@ struct client {
   char in[1024];
   size_t ilen;
   double last_rx;
+  struct rl_session relay; /* the connection's nonces and relay lines */
 };
 static struct client cl[MAXC];
 static int ncl;
 
+static const char *relay_path; /* the relay key file; NULL: the headset takes no controller relay */
+static unsigned char relay_key[RL_KEY_BYTES];
+static int relay_has_key;
+static struct relay_file {
+  int present; /* 1: the file exists; -1: not looked at yet */
+  long long sec, nsec, size;
+} relay_seen = {-1, 0, 0, 0}; /* the key file's state at the last read */
+static int relay_owner = -1;           /* fd of the client whose relay lines go to the headset's runtime; -1 none */
+
 static void cl_close(int i) {
+  if (cl[i].fd == relay_owner) {
+    relay_owner = -1;
+    hs_relay_end();
+  }
   close(cl[i].fd);
   free(cl[i].out);
   cl[i] = cl[--ncl];
@@ -152,11 +170,84 @@ static int send_calibration(struct client *c) {
   return r ? -1 : 0;
 }
 
+/* Gives the client a new nonce; the one before it stays valid until the next. Returns 1 on success. */
+static int relay_new_nonce(struct client *c) {
+  unsigned char n[RL_NONCE_BYTES];
+  if (!rl_random(n, sizeof n)) return 0;
+  rl_session_nonce(&c->relay, n);
+  return 1;
+}
+
+/* The hello, with a first nonce when the headset holds a relay key, then the calibration. */
 static int send_hello(struct client *c) {
-  char h[640];
-  int n = ll_hello(h, sizeof h, &ident);
+  char h[720], nonce[2 * RL_NONCE_BYTES + 1] = "";
+  int input = -1;
+  rl_session_reset(&c->relay);
+  if (relay_path) {
+    input = relay_has_key && relay_new_nonce(c);
+    if (input) rl_hex(c->relay.nonce[0], RL_NONCE_BYTES, nonce);
+  }
+  int n = ll_hello(h, sizeof h, &ident, input, nonce);
   if (n < 0 || cl_queue(c, h, (size_t)n)) return -1;
   return send_calibration(c);
+}
+
+/* ---------------------------------------------------------------- controller relay */
+/* Reads the key file when its presence, change time or size differs from the last read. Returns 1 when the key
+ * changed. */
+static int relay_load(void) {
+  struct stat st;
+  struct relay_file now = {0, 0, 0, 0};
+  if (relay_path && !stat(relay_path, &st)) {
+    now.present = 1;
+    now.sec = st.st_mtim.tv_sec;
+    now.nsec = st.st_mtim.tv_nsec;
+    now.size = st.st_size;
+  }
+  if (now.present == relay_seen.present && now.sec == relay_seen.sec && now.nsec == relay_seen.nsec &&
+      now.size == relay_seen.size)
+    return 0;
+  relay_seen = now;
+  unsigned char key[RL_KEY_BYTES];
+  int has = now.present && rl_read_key(relay_path, key);
+  int changed = has != relay_has_key || (has && memcmp(key, relay_key, sizeof key));
+  relay_has_key = has;
+  if (has) memcpy(relay_key, key, sizeof key);
+  return changed;
+}
+
+/* A new nonce for every client of a headset with a relay key, as the line "N <nonce>". */
+static void relay_nonces(void) {
+  if (!relay_has_key) return;
+  for (int i = 0; i < ncl; i++) {
+    char line[2 * RL_NONCE_BYTES + 4] = "N ";
+    if (!cl[i].relay.nonces || !relay_new_nonce(&cl[i])) continue;
+    rl_hex(cl[i].relay.nonce[0], RL_NONCE_BYTES, line + 2);
+    line[2 + 2 * RL_NONCE_BYTES] = '\n';
+    if (cl_queue(&cl[i], line, 3 + 2 * RL_NONCE_BYTES)) {
+      logi("client %d: more than %d bytes queued, disconnected", i, OUTCAP);
+      cl_close(i--);
+    }
+  }
+}
+
+/* A relay line of a client (len bytes, no line feed): "K" is answered with "K 1" when its code matches, else with
+ * "K 0"; after its "K" the client's other matching lines go to the headset's runtime. */
+static void relay_line(struct client *c, char *ln, size_t len) {
+  if (!relay_has_key) return;
+  int r = rl_session_line(&c->relay, relay_key, ln, len);
+  if (r == RL_REFUSED) {
+    cl_queue(c, "K 0\n", 4);
+    logi("relay: a client's relay hello does not match the relay key");
+  } else if (r == RL_PROVEN) {
+    if (relay_owner >= 0 && relay_owner != c->fd) hs_relay_end();
+    relay_owner = c->fd;
+    cl_queue(c, "K 1\n", 4);
+    logi("relay: a PC with the relay key connected");
+  } else if (r >= 0 && c->fd == relay_owner) {
+    ln[r] = '\n';
+    hs_relay_line(ln, (size_t)r + 1);
+  }
 }
 
 /* ---------------------------------------------------------------- subnets and peers */
@@ -504,7 +595,7 @@ static void accept_client(int ts, double now) {
   }
 }
 
-/* Client input: clock round trips, update requests. */
+/* Client input: clock round trips, update requests, relay lines. */
 static void read_client(int i, double now) {
   struct client *c = &cl[i];
   int fd = c->fd;
@@ -529,6 +620,8 @@ static void read_client(int i, double now) {
     } else if (ll_is_update_request(c->in + s)) {
       start_update();
       if (i >= ncl || cl[i].fd != fd) return; /* a line to the clients closed this one */
+    } else if (relay_path && rl_is_relay_line(c->in + s)) {
+      relay_line(c, c->in + s, j - s);
     }
     s = j + 1;
   }
@@ -551,7 +644,9 @@ int main(int argc, char **argv) {
   hs_init(argc, argv);
   logi("lhsyncd %s: serial %s, TCP %d, discovery UDP %d", LHSYNC_PART_VERSION, serial, TCP_PORT, UDP_PORT);
   self_check(say);
-  double idle_since = 0;
+  relay_path = hs_relay_key();
+  relay_load();
+  double idle_since = 0, relay_key_at = mono(), relay_nonce_at = relay_key_at;
   while (!quit) {
     struct pollfd pf[4 + MAXC];
     int np = 0;
@@ -591,6 +686,17 @@ int main(int argc, char **argv) {
     reap();
     if (upi >= 0 && updater_fd >= 0 && (pf[upi].revents & (POLLIN | POLLHUP))) pump_update();
     reap_update();
+    if (relay_path && now - relay_key_at >= RELAY_KEY_EVERY_S) {
+      relay_key_at = now;
+      if (relay_load()) {
+        logi("relay key %s: the clients are disconnected", relay_has_key ? "read" : "gone");
+        while (ncl) cl_close(0);
+      }
+    }
+    if (relay_path && now - relay_nonce_at >= RELAY_NONCE_EVERY_S) {
+      relay_nonce_at = now;
+      relay_nonces();
+    }
     for (int i = 0; i < ncl; i++) cl_flush(i);
 
     if (ncl) {

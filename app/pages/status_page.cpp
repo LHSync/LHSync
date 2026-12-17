@@ -22,6 +22,7 @@ const BarSpec kBars[] = {
     {"no_part", MessageBar::Caution, "tab:3"},
     {"part_old", MessageBar::Informational, "tab:3"},
     {"level_none", MessageBar::Caution, ""},
+    {"relay_restart", MessageBar::Caution, ""},
     {"update_available", MessageBar::Informational, "cmd:open_download_page"},
 };
 

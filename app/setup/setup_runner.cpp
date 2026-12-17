@@ -192,7 +192,8 @@ void SetupRunner::LoadModules() {
     for (size_t i = 0; i < all.size(); i++) {
       const Module &a = all[i], &b = modules_[i];
       if (a.id != b.id || a.version != b.version || a.dir != b.dir || a.method != b.method || a.file != b.file ||
-          a.Title() != b.Title() || a.note != b.note || a.module_id != b.module_id || a.script != b.script)
+          a.Title() != b.Title() || a.note != b.note || a.module_id != b.module_id || a.script != b.script ||
+          a.relay_key != b.relay_key)
         return false;
     }
     return true;
@@ -262,7 +263,7 @@ void SetupRunner::Run() {
     if (pc_cmd) {
       // Done in PcRound.
     } else if (have_cmd && cmd.kind == Command::SetupSshInstall) {
-      SshInstall(cmd.id, cmd.arg);
+      SshInstall(cmd.id, cmd.arg, cmd.value);
     } else if ((active || have_cmd) && !opt_.adb_exe.empty()) {
       bool checked;
       {
@@ -486,7 +487,8 @@ void SetupRunner::Install(const Adb &adb) {
   Changed();
 }
 
-void SetupRunner::SshInstall(const std::string &manifest_id, const std::string &target) {
+void SetupRunner::SshInstall(const std::string &manifest_id, const std::string &target,
+                             const std::string &key_file) {
   const Module *found = nullptr;
   for (const Module &x : modules_)
     if (x.id == manifest_id && x.method == "ssh_script") found = &x;
@@ -508,8 +510,11 @@ void SetupRunner::SshInstall(const std::string &manifest_id, const std::string &
     return;
   }
   std::string error;
-  bool ok = opt_.start_console ? opt_.start_console(m->dir, m->file, m->script, target, &error)
-                               : StartSshConsole(m->dir, m->file, m->script, target, &error);
+  SshRelayKey key;
+  if (!m->relay_key.empty() && !key_file.empty()) key = SshRelayKey{key_file, m->relay_key};
+  if (!ValidRelayKey(key)) key = SshRelayKey();
+  bool ok = opt_.start_console ? opt_.start_console(m->dir, m->file, m->script, target, key, &error)
+                               : StartSshConsole(m->dir, m->file, m->script, target, key, &error);
   if (!ok) {
     set(StepState::Failed, error);
     return;

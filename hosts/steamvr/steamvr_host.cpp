@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/link/protocol.h"
 #include "platform/clock.h"
 
 namespace lhsync {
@@ -59,6 +60,28 @@ bool OpenVrRuntime::EnableMultipleDrivers() {
   if (e == vr::VRSettingsError_None && on) return false;
   s->SetBool(vr::k_pch_SteamVR_Section, vr::k_pch_SteamVR_ActivateMultipleDrivers_Bool, true, &e);
   return e == vr::VRSettingsError_None;
+}
+
+int OpenVrRuntime::DriverInputs(void *out[InputTap::kMaxObjects], std::string *error) {
+  auto *ctx = vr::VRDriverContext();
+  if (!ctx) {
+    *error = "no driver context";
+    return 0;
+  }
+  auto get = [ctx](const char *version) -> void * {
+    vr::EVRInitError err = vr::VRInitError_None;
+    void *p = ctx->GetGenericInterface(version, &err);
+    return err == vr::VRInitError_None ? p : nullptr;
+  };
+  if (get("IVRDriverInput_006")) {
+    *error = "SteamVR has IVRDriverInput_006; the input tap reads IVRDriverInput_005 and IVRDriverInput_004";
+    return 0;
+  }
+  int n = 0;
+  for (const char *version : {"IVRDriverInput_005", "IVRDriverInput_004"})
+    if (void *p = get(version)) out[n++] = p;
+  if (n == 0) *error = "no IVRDriverInput_005 or IVRDriverInput_004 interface";
+  return n;
 }
 
 #ifdef _WIN32
@@ -117,7 +140,10 @@ void PrependTransform(const Transform &x, vr::DriverPose_t &pose) {
 // ---------------------------------------------------------------------------------------------------- SteamVrHost
 
 SteamVrHost::SteamVrHost(lhsync::Devices &devices, SteamVrRuntime &runtime, EventSink *events)
-    : devices_(devices), runtime_(runtime), events_(events) {}
+    : devices_(devices), runtime_(runtime), events_(events) {
+  for (auto &t : pose_at_) t.store(-1e18, std::memory_order_relaxed);
+  for (auto &d : hand_device_) d.store(-1, std::memory_order_relaxed);
+}
 
 SteamVrHost::~SteamVrHost() { Stop(); }
 
@@ -180,8 +206,115 @@ void SteamVrHost::Apply(const Transform &x, bool hide_unplaced) {
 }
 
 std::vector<std::string> SteamVrHost::Warnings() {
-  std::lock_guard<std::mutex> g(m_);
-  return warnings_;
+  std::vector<std::string> w;
+  {
+    std::lock_guard<std::mutex> g(m_);
+    w = warnings_;
+  }
+  if (capture_.load(std::memory_order_acquire)) {
+    bool unread = false;
+    for (int h = 0; h < 2; h++) {
+      int i = HandDevice(h);
+      unread = unread || (i >= 0 && !InputTap::Read(devices_.container((uint32_t)i), nullptr));
+    }
+    if (unread) w.push_back("relay_restart");
+  }
+  return w;
+}
+
+int SteamVrHost::HandDevice(int hand) {
+  int kept = hand_device_[hand].load(std::memory_order_relaxed);
+  if (kept >= 0 && devices_.hand_of((uint32_t)kept) == hand &&
+      runtime_.Now() - pose_at_[kept].load(std::memory_order_relaxed) < kHandKeepS)
+    return kept;
+  int best = -1;
+  double best_t = 0;
+  for (uint32_t i = 0; i < lhsync::Devices::kMax; i++) {
+    if (devices_.hand_of(i) != hand) continue;
+    double t = pose_at_[i].load(std::memory_order_relaxed);
+    if (best >= 0 && t <= best_t) continue;
+    best = (int)i;
+    best_t = t;
+  }
+  hand_device_[hand].store(best, std::memory_order_relaxed);
+  return best;
+}
+
+bool SteamVrHost::SetInputCapture(bool on, std::string *error) {
+  std::lock_guard<std::mutex> g(input_m_);
+  if (!on) {
+    if (!input_.installed()) return true;
+    input_.Remove();
+    capture_.store(false, std::memory_order_release);
+    devices_.ReadControllers(false);
+    // components and updates: what the tap read since the process started.
+    std::vector<Field> read = {FInt("components", InputTap::components()),
+                               FInt("updates", (int64_t)InputTap::updates())};
+    if (input_.reason().empty()) {
+      Emit("steamvr.input_tap_removed", read);
+    } else {
+      read.insert(read.begin(), FStr("reason", input_.reason()));
+      Emit("steamvr.input_tap_left", read);
+    }
+    return true;
+  }
+  if (input_.installed()) return true;
+  void *objects[InputTap::kMaxObjects] = {};
+  std::string reason;
+  int n = runtime_.DriverInputs(objects, &reason);
+  if (n > 0 && !input_.Install(objects, n)) {
+    reason = input_.reason();
+    n = 0;
+  }
+  if (n <= 0) {
+    if (error) *error = reason;
+    return false;
+  }
+  devices_.ReadControllers(true);
+  capture_.store(true, std::memory_order_release);
+  Emit("steamvr.input_tap_installed", {FInt("interfaces", n), FInt("components", InputTap::components())});
+  return true;
+}
+
+void SteamVrHost::Hands(HostHand out[2]) {
+  out[0] = out[1] = HostHand();
+  if (!capture_.load(std::memory_order_acquire)) return;
+  std::lock_guard<std::mutex> g(input_m_);
+  double now = runtime_.Now();
+  for (int h = 0; h < 2; h++) {
+    int i = HandDevice(h);
+    if (i < 0) continue;
+    HostHand &o = out[h];
+    o.device = i;
+    InputTap::Values v;
+    if (!InputTap::Read(devices_.container((uint32_t)i), &v)) continue;
+    o.inputs = true;
+    auto on = [&v](InputTap::Field f) { return v.v[f] >= 0.5f; };
+    float force = v.v[InputTap::kTrackpadForce];
+    if (!pad_down_[h]) {
+      if (force >= kPadDown) {
+        pad_down_[h] = true;
+        pad_since_[h] = now;
+      }
+    } else if (force <= kPadUp && now - pad_since_[h] > kPadHoldS) {
+      pad_down_[h] = false;
+    }
+    if (on(InputTap::kSystemClick)) o.buttons |= kRelaySystem;
+    if (on(InputTap::kAClick)) o.buttons |= kRelayA;
+    if (on(InputTap::kBClick)) o.buttons |= kRelayB;
+    if (on(InputTap::kThumbstickClick)) o.buttons |= kRelayThumbstick;
+    if (pad_down_[h] || on(InputTap::kTrackpadClick)) o.buttons |= kRelayTrackpad;
+    if (on(InputTap::kTriggerClick)) o.buttons |= kRelayTrigger;
+    if (on(InputTap::kTrackpadTouch)) o.buttons |= kRelayTrackpadTouch;
+    if (devices_.charging((uint32_t)i)) o.buttons |= kRelayCharging;
+    o.trigger = v.v[InputTap::kTriggerValue];
+    o.grip = v.Has(InputTap::kGripValue) ? v.v[InputTap::kGripValue] : v.v[InputTap::kGripForce];
+    o.stick_x = v.v[InputTap::kThumbstickX];
+    o.stick_y = v.v[InputTap::kThumbstickY];
+    o.pad_x = v.v[InputTap::kTrackpadX];
+    o.pad_y = v.v[InputTap::kTrackpadY];
+    o.battery = devices_.battery((uint32_t)i);
+  }
 }
 
 HostStats SteamVrHost::Stats() {
@@ -194,6 +327,11 @@ HostStats SteamVrHost::Stats() {
   s.numbers.push_back({"moved", (double)moved_.load(std::memory_order_relaxed)});
   s.numbers.push_back({"hidden", (double)hidden_.load(std::memory_order_relaxed)});
   s.numbers.push_back({"ns_per_call", tap_.ns_per_call()});
+  if (capture_.load(std::memory_order_acquire)) {
+    s.flags.push_back({"input", true});
+    s.numbers.push_back({"input_components", (double)InputTap::components()});
+    s.numbers.push_back({"input_updates", (double)InputTap::updates()});
+  }
   return s;
 }
 
@@ -239,7 +377,9 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
     V3 p;
     Quat q;
     RawPose(pose, &p, &q);
-    if (Finite(p)) sink->OnDevicePose((int)device, runtime_.Now() + pose.poseTimeOffset, p, q);
+    double now = runtime_.Now();
+    if (capture_.load(std::memory_order_relaxed)) pose_at_[device].store(now, std::memory_order_relaxed);
+    if (Finite(p)) sink->OnDevicePose((int)device, now + pose.poseTimeOffset, p, q);
   }
 
   // 4. Transform or hide

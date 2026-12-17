@@ -79,6 +79,12 @@ struct StatusModel {
   bool recording = false;
   std::string recording_path;
 
+  // Controller relay (relay.*).
+  std::string relay_part;      // none, no_key, offered, refused, ready; empty: no headset part sent its hello
+  bool relay_capture = false;  // the host reads the controllers' inputs
+  std::string relay_error;     // reason the host reads none; empty: none
+  int relay_hands = 0;         // hands the headset part holds
+
   JVal settings;  // the status message's settings object
 };
 

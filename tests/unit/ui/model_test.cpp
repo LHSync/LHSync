@@ -22,7 +22,7 @@ TEST_CASE("strings: an entry for every state value and warning code") {
     CHECK(std::string(Str((std::string("state.") + s + ".title").c_str())).size() > 0);
   }
   const char *warnings[] = {"restart_steamvr", "space_calibrator_loaded", "origin_offset_changed", "no_part",
-                            "part_old",        "level_none",              "update_available"};
+                            "part_old",        "level_none",              "relay_restart",         "update_available"};
   for (const char *w : warnings) {
     CHECK_MESSAGE(HasStr(std::string("warning.") + w + ".text"), w);
     CHECK_MESSAGE(HasStr(std::string("warning.") + w + ".button"), w);
@@ -217,4 +217,23 @@ TEST_CASE("modules: rows come from the modules of the model") {
   m.setup.modules.clear();
   Render(rc, app, m);
   CHECK(rc.FindText("Modules folder") != nullptr);
+}
+
+TEST_CASE("status: the relay object") {
+  PageModel m;
+  REQUIRE(m.ApplyMessage(
+      R"({"type":"status","state":"aligned","relay":{"part":"ready","capture":true,"error":"","hands":2}})"));
+  CHECK(m.status.relay_part == "ready");
+  CHECK(m.status.relay_capture);
+  CHECK(m.status.relay_error.empty());
+  CHECK(m.status.relay_hands == 2);
+  REQUIRE(m.ApplyMessage(
+      R"({"type":"status","state":"aligned","relay":{"part":"offered","capture":false,"error":"no interface"}})"));
+  CHECK(m.status.relay_part == "offered");
+  CHECK_FALSE(m.status.relay_capture);
+  CHECK(m.status.relay_error == "no interface");
+  CHECK(m.status.relay_hands == 0);
+  REQUIRE(m.ApplyMessage(R"({"type":"status","state":"aligned"})"));  // a service without the relay
+  CHECK(m.status.relay_part.empty());
+  CHECK_FALSE(m.status.relay_capture);
 }

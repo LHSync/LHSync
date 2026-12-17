@@ -1,4 +1,5 @@
-// lhsync_frame: a SteamVR driver without devices for the SteamVR on the Steam Frame.
+// lhsync_frame: a SteamVR driver for the SteamVR on the Steam Frame that lends XRService's camera buffers to lhsight
+// and shows the controllers of the paired PC (relay.h).
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -19,6 +20,7 @@
 #include <thread>
 
 #include "openvr_driver.h"
+#include "relay.h"
 
 namespace lhsync {
 namespace {
@@ -97,10 +99,8 @@ void Reply(int c, const char *text, const int *fds, int n) {
   sendmsg(c, &m, MSG_NOSIGNAL);
 }
 
-void Serve(int c) {
-  ucred cr{};
-  socklen_t cl = sizeof cr;
-  if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) || cr.uid != getuid()) return;
+// Answers one request "G <fds>" with the dmabufs of XRService behind those fd numbers.
+void Answer(int c) {
   char req[1024];
   size_t len = 0;
   while (len < sizeof req - 1) {  // one line within 2 s
@@ -153,6 +153,23 @@ void Serve(int c) {
   for (int i = 0; i < n; i++) close(got[i]);
 }
 
+// One connection of this user: a request "G <fds>" is answered; a request "R" hands the connection to the relay.
+// true: the relay took the connection.
+bool Serve(int c, Relay &relay) {
+  ucred cr{};
+  socklen_t cl = sizeof cr;
+  if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) || cr.uid != getuid()) return false;
+  char first = 0;
+  pollfd pf0{c, POLLIN, 0};
+  if (poll(&pf0, 1, 2000) <= 0 || recv(c, &first, 1, MSG_PEEK) != 1) return false;
+  if (first == 'R') {
+    relay.Attach(c);
+    return true;
+  }
+  Answer(c);
+  return false;
+}
+
 class Provider : public vr::IServerTrackedDeviceProvider {
  public:
   vr::EVRInitError Init(vr::IVRDriverContext *ctx) override {
@@ -185,8 +202,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
         if (poll(&pf, 1, 500) <= 0) continue;
         int c = accept4(ls_, nullptr, nullptr, SOCK_CLOEXEC);
         if (c < 0) continue;
-        Serve(c);
-        close(c);
+        if (!Serve(c, relay_)) close(c);
       }
     });
     Log("lending XRService's camera buffers on %s", path_.c_str());
@@ -195,6 +211,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
   void Cleanup() override {
     run_ = false;
     if (th_.joinable()) th_.join();
+    relay_.Stop();
     if (ls_ >= 0) {
       close(ls_);
       unlink(path_.c_str());
@@ -203,7 +220,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     VR_CLEANUP_SERVER_DRIVER_CONTEXT();
   }
   const char *const *GetInterfaceVersions() override { return vr::k_InterfaceVersions; }
-  void RunFrame() override {}
+  void RunFrame() override { relay_.RunFrame(); }
   bool ShouldBlockStandbyMode() override { return false; }
   void EnterStandby() override {}
   void LeaveStandby() override {}
@@ -213,6 +230,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
   std::string path_;
   std::atomic<bool> run_{false};
   std::thread th_;
+  Relay relay_;
 };
 
 Provider g_provider;

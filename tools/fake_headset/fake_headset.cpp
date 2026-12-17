@@ -1,6 +1,7 @@
 #include "tools/fake_headset/fake_headset.h"
 
 #include "core/link/protocol.h"
+#include "core/util/sha256.h"
 #include "platform/clock.h"
 
 namespace lhsync {
@@ -33,6 +34,51 @@ bool FakeHeadset::Send(const std::string &line) {
   std::lock_guard<std::mutex> g(write_m_);
   if (!client_) return false;
   return client_->WriteAll(line + "\n", 2.0);
+}
+
+std::vector<std::string> FakeHeadset::relay_lines() const {
+  std::lock_guard<std::mutex> g(relay_m_);
+  return relay_lines_;
+}
+
+bool FakeHeadset::NewNonce(const std::string &nonce) {
+  {
+    std::lock_guard<std::mutex> g(relay_m_);
+    nonce_[1] = nonce_[0];
+    relay_count_[1] = relay_count_[0];
+    nonce_[0] = nonce;
+    relay_count_[0] = 0;
+    if (nonces_ < 2) nonces_++;
+  }
+  return Send("N " + nonce);
+}
+
+bool FakeHeadset::RelayLine(platform::TcpStream &s, const std::string &line) {
+  RelayKey key{};
+  bool have_key = FromHex(cfg_.relay_key, key.data(), key.size());
+  bool hello = line[0] == 'K', matched = false, proven_now = false;
+  {
+    std::lock_guard<std::mutex> g(relay_m_);
+    std::string text;
+    for (int i = 0; have_key && i < nonces_ && !matched; i++) {
+      matched = CheckRelayLine(key, nonce_[i], relay_count_[i], line, &text);
+      if (matched) relay_count_[i]++;
+    }
+    if (matched) {
+      relay_lines_.push_back(text);
+      proven_now = hello && !relay_proven_;
+      if (proven_now) relay_proven_ = true;
+    }
+  }
+  if (!matched) {
+    if (!hello) {
+      relay_dropped_++;
+      return true;
+    }
+    relay_refused_++;
+    return Write(s, "K 0\n");
+  }
+  return !proven_now || Write(s, "K 1\n");
 }
 
 bool FakeHeadset::Write(platform::TcpStream &s, const std::string &data) {
@@ -91,6 +137,8 @@ void FakeHeadset::Serve(platform::TcpStream &s) {
     h.part = cfg_.part;
     h.codename = cfg_.codename;
     h.update = cfg_.update;
+    h.input = cfg_.input;
+    h.nonce = cfg_.nonce;
     ok = Write(s, FormatHello(h) + "\n");
   }
   if (ok && !cfg_.payload.empty()) {
@@ -102,6 +150,15 @@ void FakeHeadset::Serve(platform::TcpStream &s) {
   size_t next = 0;
   std::string in;
   char buf[4096];
+  {
+    std::lock_guard<std::mutex> g(relay_m_);
+    relay_lines_.clear();
+    nonce_[0] = cfg_.nonce;
+    nonce_[1].clear();
+    relay_count_[0] = relay_count_[1] = 0;
+    nonces_ = cfg_.nonce.empty() ? 0 : 1;
+    relay_proven_ = false;
+  }
   while (ok && run_ && !drop_) {
     double now = platform::MonotonicSeconds();
     std::string out;
@@ -124,6 +181,11 @@ void FakeHeadset::Serve(platform::TcpStream &s) {
       std::string line = in.substr(0, pos);
       in.erase(0, pos + 1);
       if (line == kUpdateRequest) update_requests_++;
+      if (line.size() > 1 && line[1] == ' ' && std::string("KMXD").find(line[0]) != std::string::npos &&
+          !RelayLine(s, line)) {
+        ok = false;
+        break;
+      }
       ClockPing p;
       if (ParsePing(line, p)) {
         pings_++;

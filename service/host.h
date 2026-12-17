@@ -1,5 +1,6 @@
 // Host: the VR runtime LHSync runs under, as the service sees it.
 #pragma once
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,6 +25,17 @@ struct HostDevice {
   int id = 0;            // the host's index of the device; stable for the session
   std::string serial;
   std::string receiver;  // serial of the receiver the device is connected through; "" when unknown or wired
+};
+
+// A hand controller of the controller relay: a lighthouse controller that reports its hand, and its inputs.
+struct HostHand {
+  int device = -1;       // HostDevice::id of the hand's controller; -1: no controller reports this hand
+  bool inputs = false;   // the host captured the controller's inputs; false: the fields below are 0
+  uint32_t buttons = 0;  // RelayButton bits (core/link/protocol.h)
+  float trigger = 0, grip = 0;     // 0 .. 1
+  float stick_x = 0, stick_y = 0;  // -1 .. 1
+  float pad_x = 0, pad_y = 0;      // -1 .. 1
+  float battery = -1;              // 0 .. 1; -1 unknown
 };
 
 // Counters a host adds to the status message as the object "<section>": {"<name>": value, ...}.
@@ -64,6 +76,15 @@ class Host {
   virtual HostStats Stats() = 0;
   // Starts the app when the host starts it (SteamVR: the app next to the driver library, with --server <pid>).
   virtual void StartApp() {}
+  // Controller relay. on: the host captures the inputs of the hand controllers from here on; controllers the runtime
+  // started before it have no inputs (warning "relay_restart"). off: the capture ends. false: *error holds why the host
+  // captures nothing.
+  virtual bool SetInputCapture(bool on, std::string *error) {
+    if (on && error) *error = "the host captures no controller inputs";
+    return !on;
+  }
+  // The hand controllers (out[0] left, out[1] right), from any thread.
+  virtual void Hands(HostHand out[2]) { out[0] = out[1] = HostHand(); }
 };
 
 }  // namespace lhsync

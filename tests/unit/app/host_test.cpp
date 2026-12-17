@@ -1,10 +1,13 @@
 // The app host: service commands to the control client, app commands, setup activity, the update check.
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 
 #include "app/host_facts.h"
 #include "app/pages/page_app.h"
 #include "app/service_host.h"
+#include "core/util/json.h"
+#include "core/util/modules.h"
 #include "tests/unit/app/test_util.h"
 
 using namespace lhsync;
@@ -195,4 +198,76 @@ TEST_CASE("--modules host: no control client, setup rows active on the Modules t
   h.Poll();
   h.Stop();
   CHECK(opened.All().empty());
+}
+
+TEST_CASE("ssh install: this PC's relay key file goes to the install while controller_relay is on") {
+  namespace fs = std::filesystem;
+  const std::string key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+  std::string name = apptest::UniqueName("lhsync-test-relay-");
+  fs::path root = fs::temp_directory_path() / name;
+  fs::create_directories(root / "data");
+  fs::create_directories(root / "parts");
+  { std::ofstream(root / "data" / "relay.key", std::ios::binary) << key << "\n"; }
+  { std::ofstream(root / "parts" / "part.tar.gz", std::ios::binary) << "part"; }
+  bool on = false;
+  SUBCASE("on") { on = true; }
+  SUBCASE("off") { on = false; }
+
+  TestServer srv;
+  srv.greeting = {std::string(R"({"type":"hello","protocol":1,"version":"2.0.0","host":"steamvr","data_dir":)") +
+                      JQuote((root / "data").u8string()) + "}",
+                  std::string(R"({"type":"status","t":1,"state":"aligned","settings":{"check_updates":false,)") +
+                      "\"controller_relay\":" + (on ? "true" : "false") + "}}"};
+  REQUIRE(srv.Start(name));
+  Opened opened;
+  ServiceHost::Options o = Opts(name, "http://127.0.0.1:9", opened);
+  Module m;
+  m.id = "example";
+  m.version = "2.0.0";
+  m.builtin = true;
+  m.dir = (root / "parts").u8string();
+  m.models.push_back({"Example One", {}, {"exampleone"}});
+  m.method = "ssh_script";
+  m.file = "part.tar.gz";
+  m.script = "part/install.sh";
+  m.relay_key = "--relay-key-file";
+  o.setup.builtin = {m};
+  o.setup.ssh_probe_s = 0.1;
+  o.setup.probe_targets = [] { return std::vector<uint32_t>{platform::kIpv4Loopback}; };
+  std::mutex mu;
+  std::vector<std::string> calls;
+  o.setup.start_console = [&](const std::string &, const std::string &, const std::string &, const std::string &target,
+                              const setup::SshRelayKey &k, std::string *) {
+    std::lock_guard<std::mutex> lock(mu);
+    calls.push_back(target + "|" + k.option + "|" + k.file);
+    return true;
+  };
+  {
+    ServiceHost h(o);
+    h.Start();
+    REQUIRE(PollUntil(h, [&] { return h.Model().status.received; }));
+    Command c;
+    c.kind = Command::SetupSshInstall;
+    c.id = "example";
+    c.arg = "deck@192.168.1.20";
+    c.value = "elsewhere/relay.key";  // the app sets the value; a page's value is not used
+    h.OnCommand(c);
+    REQUIRE(WaitUntil([&] {
+      std::lock_guard<std::mutex> lock(mu);
+      return calls.size() == 1;
+    }));
+    h.Stop();
+  }
+  // The file's path: the data folder of the service's hello and the file name.
+  std::string data = (root / "data").u8string();
+  REQUIRE(calls.size() == 1);
+  if (on) {
+    CHECK(calls[0].rfind("deck@192.168.1.20|--relay-key-file|" + data, 0) == 0);
+    CHECK(calls[0].size() == std::string("deck@192.168.1.20|--relay-key-file|").size() + data.size() + 10);
+    CHECK(calls[0].substr(calls[0].size() - 9) == "relay.key");
+  } else {
+    CHECK(calls[0] == "deck@192.168.1.20||");
+  }
+  std::error_code ec;
+  fs::remove_all(root, ec);
 }

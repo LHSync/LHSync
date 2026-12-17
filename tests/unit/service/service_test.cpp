@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "core/util/device_id.h"
+#include "service/headset_link.h"
 #include "service/report.h"
 #include "service/service.h"
 #include "tests/unit/service/test_util.h"
@@ -563,7 +564,7 @@ TEST_CASE("service: every command and its reply; set for each key") {
   const KeyCase keys[] = {{"level_with_imu", "false", "1"},      {"hide_unplaced", "false", "\"no\""},
                           {"record_sessions", "false", "null"},   {"show_window_on_start", "false", "[]"},
                           {"check_updates", "false", "{}"},       {"hosts", "[\"192.168.0.77\"]", "\"192.168.0.77\""},
-                          {"enabled", "true", "0"}};
+                          {"enabled", "true", "0"},              {"controller_relay", "false", "\"on\""}};
   for (const KeyCase &k : keys) {
     INFO(k.key);
     CHECK(ReplyOk(c.Command("set", std::string("\"key\":\"") + k.key + "\",\"value\":" + k.value)));
@@ -1008,5 +1009,287 @@ TEST_CASE("service: level_none with two stations and no IMU source") {
   bool warned = WaitWarning(c, "level_none", 10);
   INFO(JWrite(c.status));
   CHECK(warned);
+  svc.Stop();
+}
+
+// ---------------------------------------------------------------------------------------------------- controller relay
+
+namespace {
+
+const char kRelayNonce[] = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf";
+const char kRelayKeyHex[] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+const char kOtherKeyHex[] = "ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+// Starts a headset whose hello carries `input`; with input 1 it checks relay lines against key_hex.
+int StartRelayHeadset(FakeHeadset &h, int input, const std::string &key_hex) {
+  FakeHeadsetConfig c;
+  c.serial = kHeadsetSerial;
+  c.model = "Model Two";
+  c.part = "2.0.0";
+  c.input = input;
+  if (input == 1) c.nonce = kRelayNonce;
+  c.relay_key = key_hex;
+  std::string err;
+  REQUIRE_MESSAGE(h.Start(c, &err), err);
+  return h.udp_port();
+}
+
+std::string RelayPart(const Client &c) {
+  const JVal *r = c.status.get("relay");
+  const JVal *p = r ? r->get("part") : nullptr;
+  return p ? p->s : "";
+}
+
+bool RelayCapture(const Client &c) {
+  const JVal *r = c.status.get("relay");
+  const JVal *p = r ? r->get("capture") : nullptr;
+  return p && p->b;
+}
+
+void WriteRelaySettings(const std::string &dir, bool on, const char *key_hex) {
+  REQUIRE(WriteFileAtomic(dir + "/settings.json",
+                          std::string("{\"version\":1,\"controller_relay\":") + (on ? "true" : "false") + "}"));
+  if (key_hex) REQUIRE(WriteFileAtomic(dir + "/relay.key", std::string(key_hex) + "\n"));
+}
+
+}  // namespace
+
+TEST_CASE("service: controller relay off: no capture, no key file, no relay hello") {
+  std::string dir = TempDir("relay_off"), ep = Endpoint("relay_off");
+  FakeHeadset hs;
+  int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+  FakeHost host(Streamed());
+  Service svc(host, Options(dir, ep, udp));
+  std::string err;
+  REQUIRE(svc.Start(&err));
+  Client c;
+  REQUIRE(c.Connect(ep));
+  REQUIRE(c.WaitFor([&] { return RelayPart(c) == "offered"; }, 10));
+  c.Pump(1.0);
+  CHECK(RelayPart(c) == "offered");
+  CHECK_FALSE(RelayCapture(c));
+  CHECK(c.status.get("relay")->get("hands")->n == 0);
+  CHECK_FALSE(c.status.get("settings")->get("controller_relay")->b);
+  CHECK(host.capture_starts() == 0);
+  CHECK(host.capture_ends() == 0);
+  CHECK(hs.relay_lines().empty());
+  CHECK(hs.relay_refused() == 0);
+  CHECK_FALSE(FileExists(dir + "/relay.key"));
+  CHECK_FALSE(c.HasEvent("relay.capture"));
+  CHECK_FALSE(c.HasEvent("relay.key"));
+  svc.Stop();
+  CheckNoPrivateText(dir);
+}
+
+TEST_CASE("service: controller relay on: capture from the start, relay hello, the key in no other file") {
+  std::string dir = TempDir("relay_on"), ep = Endpoint("relay_on");
+  WriteRelaySettings(dir, true, kRelayKeyHex);
+  FakeHeadset hs;
+  int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+  FakeHost host(Streamed());
+  Service svc(host, Options(dir, ep, udp));
+  std::string err;
+  REQUIRE(svc.Start(&err));
+  CHECK(host.capture_starts() == 1);  // before a headset is found
+  CHECK(host.capture());
+  Client c;
+  REQUIRE(c.Connect(ep));
+  REQUIRE(c.WaitFor([&] { return RelayPart(c) == "ready"; }, 10));
+  CHECK(RelayCapture(c));
+  CHECK(c.status.get("relay")->get("error")->s.empty());
+  CHECK(c.status.get("settings")->get("controller_relay")->b);
+  CHECK(c.HasEvent("link.relay"));
+  CHECK(hs.relay_lines() == std::vector<std::string>{"K"});
+  CHECK(host.capture_starts() == 1);
+  CHECK(host.capture_ends() == 0);
+
+  // Off by set: the capture ends. On again: it starts again.
+  CHECK(ReplyOk(c.Command("set", "\"key\":\"controller_relay\",\"value\":false")));
+  REQUIRE(c.WaitFor([&] { return host.capture_ends() == 1 && !RelayCapture(c); }, 5));
+  CHECK_FALSE(host.capture());
+  CHECK(ReplyOk(c.Command("set", "\"key\":\"controller_relay\",\"value\":true")));
+  REQUIRE(c.WaitFor([&] { return host.capture_starts() == 2 && RelayCapture(c); }, 5));
+
+  CHECK(ReplyOk(c.Command("save_report")));
+  svc.Stop();
+  CHECK_FALSE(host.capture());
+  CHECK(host.capture_ends() == 2);
+  CheckNoPrivateText(dir);
+  // The key is in relay.key and in no other file: not in the log, the settings or the report.
+  std::vector<std::string> holding = FilesHolding(dir, {kRelayKeyHex});
+  REQUIRE(holding.size() == 1);
+  CHECK(holding[0] == std::string("relay.key: ") + kRelayKeyHex);
+}
+
+TEST_CASE("service: controller relay: the capture ends for a part that takes no relay lines of this PC") {
+  std::string err;
+  SUBCASE("a part without a relay key") {
+    std::string dir = TempDir("relay_no_key"), ep = Endpoint("relay_no_key");
+    WriteRelaySettings(dir, true, kRelayKeyHex);
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, 0, "");
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    CHECK(host.capture_starts() == 1);
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "no_key" && !RelayCapture(c); }, 10));
+    CHECK(host.capture_ends() == 1);
+    CHECK(hs.relay_lines().empty());
+    CHECK(hs.relay_refused() == 0);
+    svc.Stop();
+  }
+  SUBCASE("a part with another PC's key") {
+    std::string dir = TempDir("relay_other_key"), ep = Endpoint("relay_other_key");
+    WriteRelaySettings(dir, true, kRelayKeyHex);
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, 1, kOtherKeyHex);
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "refused" && !RelayCapture(c); }, 15));
+    CHECK(host.capture_ends() == 1);
+    CHECK(hs.relay_refused() == kRelayTries);
+    CHECK(hs.relay_lines().empty());
+    svc.Stop();
+  }
+  SUBCASE("a part without the relay") {
+    std::string dir = TempDir("relay_none"), ep = Endpoint("relay_none");
+    WriteRelaySettings(dir, true, kRelayKeyHex);
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, -1, "");
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitFor([&] { return c.HasEvent("link.hello") && host.capture_ends() == 1; }, 10));
+    c.Pump(0.5);
+    CHECK(RelayPart(c) == "none");
+    CHECK_FALSE(RelayCapture(c));
+    CHECK(host.capture_starts() == 1);
+    CHECK(hs.relay_lines().empty());
+    svc.Stop();
+  }
+  SUBCASE("LHSync switched off: no capture until it is switched on") {
+    std::string dir = TempDir("relay_disabled"), ep = Endpoint("relay_disabled");
+    REQUIRE(WriteFileAtomic(dir + "/settings.json", "{\"version\":1,\"enabled\":false,\"controller_relay\":true}"));
+    REQUIRE(WriteFileAtomic(dir + "/relay.key", kRelayKeyHex));
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    CHECK(host.capture_starts() == 0);
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitState("disabled", 5));
+    c.Pump(0.5);
+    CHECK(host.capture_starts() == 0);
+    CHECK(ReplyOk(c.Command("set", "\"key\":\"enabled\",\"value\":true")));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "ready" && RelayCapture(c); }, 10));
+    CHECK(host.capture_starts() == 1);
+    CHECK(ReplyOk(c.Command("set", "\"key\":\"enabled\",\"value\":false")));
+    REQUIRE(c.WaitFor([&] { return host.capture_ends() == 1 && !RelayCapture(c); }, 5));
+    svc.Stop();
+  }
+  SUBCASE("a lighthouse-tracked HMD") {
+    std::string dir = TempDir("relay_lighthouse"), ep = Endpoint("relay_lighthouse");
+    WriteRelaySettings(dir, true, kRelayKeyHex);
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+    fake_host::Script s = Streamed("lighthouse");
+    s.hmd.lighthouse_tracked = true;
+    FakeHost host(s);
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitState("lighthouse_hmd", 5));
+    REQUIRE(c.WaitFor([&] { return host.capture_ends() == 1; }, 5));
+    c.Pump(1.0);
+    CHECK_FALSE(host.capture());
+    CHECK(host.capture_starts() == 1);
+    CHECK(hs.connections() == 0);
+    svc.Stop();
+  }
+}
+
+TEST_CASE("service: controller relay switched on in a session: the key file, the capture, the relay hello") {
+  std::string err;
+  SUBCASE("this PC's key is the part's key") {
+    std::string dir = TempDir("relay_set"), ep = Endpoint("relay_set");
+    WriteRelaySettings(dir, false, kRelayKeyHex);
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "offered"; }, 10));
+    CHECK(host.capture_starts() == 0);
+    CHECK(hs.relay_lines().empty());
+    CHECK(ReplyOk(c.Command("set", "\"key\":\"controller_relay\",\"value\":true")));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "ready" && RelayCapture(c); }, 5));
+    CHECK(host.capture_starts() == 1);
+    CHECK(hs.relay_lines() == std::vector<std::string>{"K"});
+    std::string text;
+    REQUIRE(ReadFile(dir + "/settings.json", text));
+    CHECK(text.find("\"controller_relay\":true") != std::string::npos);
+    svc.Stop();
+  }
+  SUBCASE("no key file: a new key is written; the part holds another one") {
+    std::string dir = TempDir("relay_new_key"), ep = Endpoint("relay_new_key");
+    FakeHeadset hs;
+    int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "offered"; }, 10));
+    CHECK_FALSE(FileExists(dir + "/relay.key"));
+    CHECK(ReplyOk(c.Command("set", "\"key\":\"controller_relay\",\"value\":true")));
+    REQUIRE(c.WaitFor([&] { return RelayPart(c) == "refused"; }, 10));
+    std::string text;
+    REQUIRE(ReadFile(dir + "/relay.key", text));
+    CHECK(text.size() == 65);
+    CHECK(text.find_first_not_of("0123456789abcdef\n") == std::string::npos);
+    CHECK(text.substr(0, 64) != kRelayKeyHex);
+    CHECK(c.HasEvent("relay.key"));
+    CHECK(hs.relay_refused() == kRelayTries);
+    REQUIRE(c.WaitFor([&] { return !RelayCapture(c); }, 5));
+    svc.Stop();
+    // The key is in no event, log line or status.
+    std::vector<std::string> holding = FilesHolding(dir, {text.substr(0, 64)});
+    REQUIRE(holding.size() == 1);
+    CHECK(holding[0].rfind("relay.key: ", 0) == 0);
+  }
+}
+
+TEST_CASE("service: controller relay: a capture the host refuses is in the status and is tried again") {
+  std::string dir = TempDir("relay_refused_capture"), ep = Endpoint("relay_refused_capture");
+  WriteRelaySettings(dir, true, kRelayKeyHex);
+  FakeHeadset hs;
+  int udp = StartRelayHeadset(hs, 1, kRelayKeyHex);
+  FakeHost host(Streamed());
+  host.SetCaptureError("no interface");
+  Service svc(host, Options(dir, ep, udp));
+  std::string err;
+  REQUIRE(svc.Start(&err));
+  CHECK(host.capture_starts() == 0);
+  Client c;
+  REQUIRE(c.Connect(ep));
+  REQUIRE(c.WaitFor([&] { return RelayPart(c) == "ready"; }, 10));
+  CHECK_FALSE(RelayCapture(c));
+  CHECK(c.status.get("relay")->get("error")->s == "no interface");
+  host.SetCaptureError("");
+  REQUIRE(c.WaitFor([&] { return RelayCapture(c); }, 5));
+  CHECK(c.status.get("relay")->get("error")->s.empty());
+  CHECK(host.capture_starts() == 1);
   svc.Stop();
 }
