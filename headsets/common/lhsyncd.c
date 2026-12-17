@@ -507,6 +507,7 @@ static void accept_client(int ts, double now) {
 /* Client input: clock round trips, update requests. */
 static void read_client(int i, double now) {
   struct client *c = &cl[i];
+  int fd = c->fd;
   ssize_t n = recv(c->fd, c->in + c->ilen, sizeof c->in - c->ilen - 1, MSG_DONTWAIT);
   if (n <= 0) {
     cl_close(i);
@@ -527,6 +528,7 @@ static void read_client(int i, double now) {
       if (k > 0) cl_queue(c, r, (size_t)k);
     } else if (ll_is_update_request(c->in + s)) {
       start_update();
+      if (i >= ncl || cl[i].fd != fd) return; /* a line to the clients closed this one */
     }
     s = j + 1;
   }
