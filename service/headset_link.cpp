@@ -13,6 +13,7 @@ namespace {
 
 constexpr size_t kReadBytes = 65536;
 constexpr size_t kMaxPending = 64u << 20;  // bytes, unparsed input of a session
+const char kReaderStarted[] = "lhsyncd:";  // start of the info line of a headset part whose camera reader started
 
 std::string EndpointKey(const std::string &address, int port) { return address + ":" + std::to_string(port); }
 
@@ -345,11 +346,25 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
   std::string in;
   size_t calib_need = 0;
   bool have_rig = false, hello = false, framed = false, quiet_checked = false;
+  bool fault = false;     // the status error is the part's fault: its last E line with a code
+  std::string rig_error;  // the reason the last calibration payload was not used; "" when it was used
   uint32_t seq = 0;
   std::string cur_id = c.id;
   double next_ping = 0, last_rx = start, last_stats = -1e18;
   const char *end_reason = "stopped";
   std::vector<char> buf(kReadBytes);
+  // The part's fault ended; the status error is again a calibration payload not used, or none.
+  auto end_fault = [&] {
+    std::string code;
+    {
+      std::lock_guard<std::mutex> g(m_);
+      code = st_.error_code;
+      st_.error_code = rig_error.empty() ? "" : "rig_rejected";
+      st_.error_text = rig_error;
+    }
+    fault = false;
+    Emit("headset.error_ended", {FStr("code", code)});
+  };
   drop_ = false;
   while (run_ && wanted_) {
     double now = platform::MonotonicSeconds();
@@ -424,13 +439,16 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
         std::string rig_err;
         if (engine_.SetRig(payload, &rig_err)) {
           have_rig = true;
+          rig_error.clear();
           std::lock_guard<std::mutex> g(m_);
-          if (st_.error_code == "rig_rejected") {
+          if (!fault) {
             st_.error_code.clear();
             st_.error_text.clear();
           }
         } else {
           have_rig = false;
+          rig_error = rig_err;
+          fault = false;
           {
             std::lock_guard<std::mutex> g(m_);
             st_.error_code = "rig_rejected";
@@ -447,6 +465,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
       if (!line.empty() && line.back() == '\r') line.pop_back();
       switch (KindOf(line)) {
         case LineKind::Frame: {
+          if (fault) end_fault();
           if (!framed) {
             framed = true;
             std::lock_guard<std::mutex> g(m_);
@@ -576,6 +595,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
               st_.update = m.text.substr(8);
             }
             Emit("headset.info", {FStr("text", m.text)});
+            if (fault && StartsWith(m.text, kReaderStarted)) end_fault();
           } else if (m.kind == LineKind::Warning) {
             if (StartsWith(m.text, "update failed: ")) {
               std::lock_guard<std::mutex> g(m_);
@@ -587,6 +607,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
               std::lock_guard<std::mutex> g(m_);
               st_.error_code = m.code;
               st_.error_text = m.text;
+              fault = true;
             }
             if (m.code.empty())
               Emit("headset.error", {FStr("text", m.text)});

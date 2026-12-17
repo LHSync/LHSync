@@ -214,19 +214,84 @@ TEST_CASE("service: session: hello, rig, frames, round trips, an E line with a c
     CHECK(host.apply_count() > 0);
     CHECK(host.applies().back().hide);
     CHECK_FALSE(host.applies().back().x.active);
-    hs.Send("I lhsight ready");
-    hs.Send("E driver_missing the frame driver is not running");
-    REQUIRE(c.WaitState("part_error", 5));
-    const JVal *e = c.status.get("link")->get("error");
-    REQUIRE(e != nullptr);
-    CHECK(e->get("code")->s == "driver_missing");
-    CHECK(e->get("text")->s == "the frame driver is not running");
-    CHECK(c.WaitFor([&] { return c.HasEvent("headset.error") && c.HasEvent("headset.info"); }, 5));
+  }
+  // A fault of the part, sent again at each of its tries: the state until its next frame.
+  hs.Send("I lhsight ready");
+  hs.Send("E driver_missing the frame driver is not running");
+  REQUIRE(c.WaitState("part_error", 5));
+  const JVal *e = c.status.get("link")->get("error");
+  REQUIRE(e != nullptr);
+  CHECK(e->get("code")->s == "driver_missing");
+  CHECK(e->get("text")->s == "the frame driver is not running");
+  CHECK(c.WaitFor([&] { return c.HasEvent("headset.error") && c.HasEvent("headset.info"); }, 5));
+  hs.Send("E driver_missing the frame driver is not running");
+  c.Pump(0.5);
+  CHECK(c.State() == "part_error");
+  CHECK_FALSE(c.HasEvent("headset.error_ended"));
+  {
+    FrameFeed feed(hs);
+    REQUIRE(c.WaitState("no_stations", 5));
+    CHECK(c.status.get("link")->get("error") == nullptr);
+    REQUIRE(c.WaitFor([&] { return c.HasEvent("headset.error_ended"); }, 5));
+    CHECK(c.Event("headset.error_ended")->get("fields")->get("code")->s == "driver_missing");
   }
   CHECK(host.start_calls() == 1);
   svc.Stop();
   CHECK(host.stops() == 1);
   CheckNoPrivateText(dir);
+}
+
+TEST_CASE("service: a part's fault ends when its camera reader starts") {
+  auto error_code = [](Client &c) {
+    const JVal *l = c.status.get("link");
+    const JVal *e = l ? l->get("error") : nullptr;
+    return e ? e->get("code")->s : std::string();
+  };
+
+  SUBCASE("without a frame: no camera frames is the state") {
+    std::string dir = TempDir("fault_reader"), ep = Endpoint("fault_reader");
+    FakeHeadset hs;
+    int udp = StartHeadset(hs, kHeadsetSerial, QuestPayload());
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    std::string err;
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitState("no_cameras", 10));
+    hs.Send("E steamvr_down the runtime of the headset is not running");
+    REQUIRE(c.WaitState("part_error", 5));
+    hs.Send("I lhsight ready");  // another info line: the fault stays
+    c.Pump(0.5);
+    CHECK(c.State() == "part_error");
+    hs.Send("I lhsyncd: lhsight started");
+    REQUIRE(c.WaitState("no_cameras", 5));
+    CHECK(error_code(c) == "");
+    REQUIRE(c.WaitFor([&] { return c.HasEvent("headset.error_ended"); }, 5));
+    CHECK(c.Event("headset.error_ended")->get("fields")->get("code")->s == "steamvr_down");
+    svc.Stop();
+  }
+
+  SUBCASE("with a calibration payload not used: that error is shown again") {
+    std::string dir = TempDir("fault_rig"), ep = Endpoint("fault_rig");
+    FakeHeadset hs;
+    int udp = StartHeadset(hs, kHeadsetSerial, "{}");
+    FakeHost host(Streamed());
+    Service svc(host, Options(dir, ep, udp));
+    std::string err;
+    REQUIRE(svc.Start(&err));
+    Client c;
+    REQUIRE(c.Connect(ep));
+    REQUIRE(c.WaitFor([&] { return error_code(c) == "rig_rejected"; }, 10));
+    hs.Send("E steamvr_down the runtime of the headset is not running");
+    REQUIRE(c.WaitFor([&] { return error_code(c) == "steamvr_down"; }, 5));
+    {
+      FrameFeed feed(hs);
+      REQUIRE(c.WaitFor([&] { return error_code(c) == "rig_rejected"; }, 5));
+    }
+    CHECK(c.State() == "part_error");
+    svc.Stop();
+  }
 }
 
 // true once the status holds the warning.

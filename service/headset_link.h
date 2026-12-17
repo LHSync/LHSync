@@ -58,7 +58,9 @@ struct LinkStatus {
   std::string serial;          // from the hello; kept in memory only
   std::string id, model, firmware, part, module, codename;
   std::string picked_by;
-  std::string error_code, error_text;  // link error: an E line with a code, or a calibration payload not used
+  // Link error: the part's fault (its last E line with a code, until its camera reader starts or a frame arrives), or
+  // a calibration payload not used.
+  std::string error_code, error_text;
   bool can_update = false;     // the session's part updates itself on RequestUpdate (its hello says update=1)
   LinkRelay relay = LinkRelay::None;
   std::string update;          // last "I update:" text or "W update failed:" line; a new part version clears it
