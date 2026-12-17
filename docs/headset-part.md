@@ -57,6 +57,9 @@ Text lines ended by `\n`; fields after the fixed ones are `key=value`; unknown k
 spot its centre (px × 10), pixel count and peak value. The camera reader runs while a PC is connected and stops 5 s
 after the last one leaves.
 
+`E <code> <error>`, with a first word that holds `_`, is a fault that keeps the camera reader from starting. The PC
+shows it until the headset part's next `I lhsyncd: <text>` line (its camera reader started) or `F` line.
+
 ## Controller relay
 
 A headset part that takes the PC's hand controllers returns a key file path from `hs_relay_key` (`headset.h`) and
