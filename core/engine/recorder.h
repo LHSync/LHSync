@@ -19,6 +19,10 @@ class Recorder {
   void SetRig(double t, const std::string &lhsync_rig);
   // One input line without its time: "P ...", "F ...". t: s, service clock; written as integer nanoseconds.
   void Write(double t, const std::string &line);
+  // A line that sets a state of the engine ("X gravity ...", "X pause ...", "S ..."), key: the state's name. Written as
+  // Write does; besides, a dump starts with each state as it was before its first kept line, and a file Open starts
+  // with each state as it is, so a replay starts in the engine's state.
+  void WriteState(double t, const std::string &key, const std::string &line);
 
   // Starts a file. false: *error holds the reason.
   bool Open(const std::string &path, std::string *error);
