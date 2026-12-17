@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <map>
 #include <mutex>
 
 namespace lhsync {
@@ -34,20 +35,43 @@ struct Recorder::Impl {
   struct Line {
     double t;
     std::string text;  // with time stamp and line break
+    std::string key;   // the state the line sets; "" for an input line
   };
   std::deque<Line> kept;
   size_t bytes = 0;
   bool has_meta = false, has_rig = false;
   double meta_t = 0, rig_t = 0;
   std::string meta, rig;
+  std::map<std::string, std::string> state_now;   // key -> its newest line (without time stamp and line break)
+  std::map<std::string, std::string> state_lead;  // key -> its newest line trimmed off the kept lines
   FILE *file = nullptr;
   std::string path;
 
+  void Add(double t, const std::string &line, const std::string &key) {
+    std::string text = Stamp(t) + line + "\n";
+    if (file) Put(file, text);
+    bytes += text.size();
+    kept.push_back({t, std::move(text), key});
+    Trim();
+  }
+
   void Trim() {
     while (!kept.empty() && (kept.front().t < kept.back().t - keep_s || bytes > max_bytes)) {
-      bytes -= kept.front().text.size();
+      Line &l = kept.front();
+      bytes -= l.text.size();
+      if (!l.key.empty()) {
+        size_t sp = l.text.find(' ') + 1;
+        state_lead[l.key] = l.text.substr(sp, l.text.size() - sp - 1);
+      }
       kept.pop_front();
     }
+  }
+
+  // The lines of states, stamped t.
+  static bool PutStates(FILE *f, const std::map<std::string, std::string> &states, double t) {
+    bool ok = true;
+    for (const auto &kv : states) ok = ok && Put(f, Stamp(t) + kv.second + "\n");
+    return ok;
   }
 };
 
@@ -75,12 +99,14 @@ void Recorder::SetRig(double t, const std::string &lhsync_rig) {
 }
 
 void Recorder::Write(double t, const std::string &line) {
-  std::string text = Stamp(t) + line + "\n";
   std::lock_guard<std::mutex> g(impl_->m);
-  if (impl_->file) Put(impl_->file, text);
-  impl_->bytes += text.size();
-  impl_->kept.push_back({t, std::move(text)});
-  impl_->Trim();
+  impl_->Add(t, line, std::string());
+}
+
+void Recorder::WriteState(double t, const std::string &key, const std::string &line) {
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->state_now[key] = line;
+  impl_->Add(t, line, key);
 }
 
 bool Recorder::Open(const std::string &path, std::string *error) {
@@ -96,6 +122,7 @@ bool Recorder::Open(const std::string &path, std::string *error) {
   Put(impl_->file, kHeader);
   if (impl_->has_meta) Put(impl_->file, MetaRecord(impl_->meta_t, impl_->meta));
   if (impl_->has_rig) Put(impl_->file, RigRecord(impl_->rig_t, impl_->rig));
+  if (!impl_->kept.empty()) Impl::PutStates(impl_->file, impl_->state_now, impl_->kept.back().t);
   return true;
 }
 
@@ -126,6 +153,7 @@ bool Recorder::Dump(const std::string &path, std::string *error) const {
   bool ok = Put(f, kHeader);
   if (impl_->has_meta) ok = ok && Put(f, MetaRecord(impl_->meta_t, impl_->meta));
   if (impl_->has_rig) ok = ok && Put(f, RigRecord(impl_->rig_t, impl_->rig));
+  if (!impl_->kept.empty()) ok = ok && Impl::PutStates(f, impl_->state_lead, impl_->kept.front().t);
   for (const Impl::Line &l : impl_->kept) ok = ok && Put(f, l.text);
   ok = fclose(f) == 0 && ok;
   if (!ok && error) *error = "write failed: " + path;

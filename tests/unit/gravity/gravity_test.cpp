@@ -229,13 +229,13 @@ GravityWindow MakeWindow(const std::string &dev, double t, V3 G, V3 o, std::mt19
 
 }  // namespace
 
-TEST_CASE("hold rule: a settled tilt is held until the reference frame changes") {
+TEST_CASE("hold rule: a settled tilt is held until the fit leaves it or the reference frame changes") {
   Events ev;
   GravityFilter f("", &ev);
   std::mt19937 rng(1);
   const char *devs[3] = {"0000000a", "0000000b", "0000000c"};
   V3 o[3] = {{0.05, -0.03, 0.02}, {-0.04, 0.02, 0.06}, {0.01, 0.05, -0.05}};
-  V3 G0 = UpFor(0.5) * kG, G1 = UpFor(2.0) * kG;
+  V3 G0 = UpFor(0.5) * kG, Gnear = UpFor(0.6) * kG, G1 = UpFor(2.0) * kG;
   bool on = false;
   M3 tilt;
   double settled = -1, held_at = -1;
@@ -257,19 +257,34 @@ TEST_CASE("hold rule: a settled tilt is held until the reference frame changes")
   CHECK(ev.Count("gravity.held") == 1);
   GravityFit held = f.LastFit();
   CHECK(std::fabs(held.tz * kDeg - 0.5) < 0.05);
-  // the windows now say 2 deg: the applied tilt stays at the held one
+  // the windows now say 0.6 deg, within kReleaseDeg of the held tilt: the applied tilt stays at the held one
+  for (int end = t + 600; t < end; t++) {
+    f.Step(t, Ref("room"), on, tilt);
+    for (int k = 0; k < 3; k++) f.AddWindow(MakeWindow(devs[k], t, Gnear, o[k], rng));
+    f.Process(t + 0.5);
+  }
+  GravityFit near = f.LastFit();
+  CHECK(near.held);
+  CHECK(near.tz == held.tz);
+  CHECK(near.tx == held.tx);
+  for (int k = 0; k < 20; k++) f.Step(t + k, Ref("room"), on, tilt);
+  CHECK(on);
+  CHECK(std::fabs(TiltDeg(tilt) - std::hypot(held.tx, held.tz) * kDeg) < 1e-5);
+  CHECK(ev.Count("gravity.released") == 0);
+  t += 20;
+  // the windows now say 2 deg: the reference frame turned; the hold is let go and the applied tilt follows the fit
   for (int end = t + 600; t < end; t++) {
     f.Step(t, Ref("room"), on, tilt);
     for (int k = 0; k < 3; k++) f.AddWindow(MakeWindow(devs[k], t, G1, o[k], rng));
     f.Process(t + 0.5);
   }
   GravityFit after = f.LastFit();
-  CHECK(after.held);
-  CHECK(after.tz == held.tz);
-  CHECK(after.tx == held.tx);
+  CHECK(!after.held);
+  CHECK(ev.Count("gravity.released") == 1);
+  CHECK(after.tz * kDeg > 1.0);  // on its way to 2 deg
   for (int k = 0; k < 20; k++) f.Step(t + k, Ref("room"), on, tilt);
   CHECK(on);
-  CHECK(std::fabs(TiltDeg(tilt) - std::hypot(held.tx, held.tz) * kDeg) < 1e-5);
+  CHECK(std::fabs(TiltDeg(tilt) - std::hypot(after.tx, after.tz) * kDeg) < 1e-5);
   // another reference frame: the fit starts over and the tilt is no longer applied
   CHECK(f.Step(t + 20, Ref("other"), on, tilt));
   CHECK(!on);

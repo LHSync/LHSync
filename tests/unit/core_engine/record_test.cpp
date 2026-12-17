@@ -194,6 +194,37 @@ TEST_CASE("recorder: the keep time and the byte limit") {
   CHECK(text.find(" E pad " + pad + "\n") != std::string::npos);
 }
 
+TEST_CASE("recorder: a dump and a file start in the states set before them") {
+  Recorder r(600, 1 << 20);
+  r.WriteState(0, "gravity", "X gravity 1 a");
+  r.WriteState(10, "gravity", "X gravity 1 b");  // the state at the start of the kept lines
+  r.WriteState(20, "pause", "X pause 1");
+  for (int i = 100; i <= 1000; i++) {
+    r.Write(i, "T " + std::to_string(i));
+    if (i == 900) r.WriteState(900, "gravity", "X gravity 1 c");  // kept: replayed in its place
+  }
+  std::string dir = Dir("states");
+  std::string path = JoinPath(dir, "a.lhrec"), text;
+  REQUIRE(r.Dump(path, nullptr));
+  REQUIRE(ReadFile(path, text));
+  size_t first = text.find("400000000000 T 400\n");
+  REQUIRE(first != std::string::npos);
+  CHECK(text.find("400000000000 X gravity 1 b\n") < first);
+  CHECK(text.find("400000000000 X pause 1\n") < first);
+  CHECK(text.find("X gravity 1 a") == std::string::npos);
+  CHECK(text.find("900000000000 X gravity 1 c\n") > first);
+  CHECK(Count(text, "X gravity") == 2);
+  // a file opened now starts with the newest state of each key
+  std::string live = JoinPath(dir, "live.lhrec");
+  REQUIRE(r.Open(live, nullptr));
+  r.Write(1001, "T 1001");
+  r.Close();
+  REQUIRE(ReadFile(live, text));
+  CHECK(text.find("1000000000000 X gravity 1 c\n") < text.find("T 1001"));
+  CHECK(text.find("1000000000000 X pause 1\n") < text.find("T 1001"));
+  CHECK(Count(text, "X gravity") == 1);
+}
+
 TEST_CASE("recorder: Dump while 4 threads write") {
   std::string dir = Dir("threads");
   Recorder r(600, 64u << 20);
