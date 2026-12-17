@@ -31,8 +31,8 @@ int ll_discovery_reply(char *b, size_t n, const struct ll_identity *id, int tcp_
 int ll_is_discovery_query(const char *d, size_t len);
 
 /* "H QuestLHSync 1 serial=<serial> model=<model> fw=<fw> module=<module> part=<part>[ codename=<codename>][ update=1]\n"
- */
-int ll_hello(char *b, size_t n, const struct ll_identity *id);
+ * A field " input=<0|1>" follows when input >= 0, a field " nonce=<nonce>" when nonce is not NULL or empty. */
+int ll_hello(char *b, size_t n, const struct ll_identity *id, int input, const char *nonce);
 
 /* "C <len> <name>\n", followed on the link by len bytes of calibration payload. */
 int ll_calibration(char *b, size_t n, size_t len, const char *name);

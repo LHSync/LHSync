@@ -169,7 +169,8 @@ TEST_CASE("settings: defaults and round trip") {
   Settings d;
   CHECK(SettingsJson(d) ==
         "{\"version\":1,\"enabled\":true,\"hosts\":[],\"level_with_imu\":true,\"hide_unplaced\":true,"
-        "\"record_sessions\":false,\"show_window_on_start\":true,\"check_updates\":true}");
+        "\"record_sessions\":false,\"show_window_on_start\":true,\"check_updates\":true,"
+        "\"controller_relay\":false}");
   std::string dir = TempDir("settings");
   Settings s;
   CHECK(LoadSettings(dir, s, nullptr));  // absent file: defaults

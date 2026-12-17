@@ -20,6 +20,9 @@ struct FakeHeadsetConfig {
   std::string fw = "test", module = "test";
   std::string part, codename;
   bool update = false;       // the hello says update=1
+  int input = -1;            // the hello's input= field; -1: none
+  std::string nonce;         // the hello's nonce= field (32 hex digits), the connection's first nonce; "" : none
+  std::string relay_key;     // 64 hex digits: relay lines are checked against it; "": every relay line is refused
   bool has_peers = false;
   std::vector<std::string> peers;
   std::string payload;       // calibration payload sent after the hello; "" sends none
@@ -55,6 +58,13 @@ class FakeHeadset {
   int connections() const { return connections_; }
   int pings() const { return pings_; }
   int update_requests() const { return update_requests_; }  // "R update" lines received
+  // Texts of the relay lines of the current connection whose code matched, the relay hello included.
+  std::vector<std::string> relay_lines() const;
+  int relay_refused() const { return relay_refused_; }  // relay hellos ("K") whose code did not match
+  int relay_dropped() const { return relay_dropped_; }  // other relay lines whose code did not match
+  // Makes nonce (32 hex digits) the connection's newest and sends "N <nonce>"; the newest before it stays valid.
+  // false when no client is connected.
+  bool NewNonce(const std::string &nonce);
   int discovery_requests() const { return discovery_requests_; }
   bool connected() const { return connected_; }
   double connected_at() const { return connected_at_; }  // s, service clock, of the last connect; < 0 none
@@ -69,7 +79,15 @@ class FakeHeadset {
   std::vector<std::pair<double, std::string>> playback_;
   std::thread tcp_thread_, udp_thread_;
   std::atomic<bool> run_{false}, drop_{false}, connected_{false};
-  std::atomic<int> connections_{0}, pings_{0}, discovery_requests_{0}, update_requests_{0};
+  std::atomic<int> connections_{0}, pings_{0}, discovery_requests_{0}, update_requests_{0}, relay_refused_{0};
+  std::atomic<int> relay_dropped_{0};
+  // Relay state of the current connection; under relay_m_.
+  mutable std::mutex relay_m_;
+  std::vector<std::string> relay_lines_;
+  std::string nonce_[2];       // the newest nonce, the one before it
+  uint64_t relay_count_[2] = {0, 0};  // relay lines with a matching code under each nonce
+  int nonces_ = 0;
+  bool relay_proven_ = false;  // a "K" line matched
   std::atomic<double> connected_at_{-1};
   std::atomic<size_t> played_{0};
   std::mutex write_m_;
@@ -78,6 +96,9 @@ class FakeHeadset {
   void UdpLoop();
   void TcpLoop();
   void Serve(platform::TcpStream &s);
+  // A line that starts with K, M, X or D and a space: checked as lhsyncd checks it, recorded, and "K" answered.
+  // false: write failure.
+  bool RelayLine(platform::TcpStream &s, const std::string &line);
   bool Write(platform::TcpStream &s, const std::string &data);
 };
 

@@ -10,6 +10,7 @@
 #include "core/engine/engine.h"
 #include "core/link/protocol.h"
 #include "core/util/event.h"
+#include "platform/net.h"
 #include "service/headset_registry.h"
 
 namespace lhsync {
@@ -36,6 +37,19 @@ enum class LinkState { Idle, Searching, Connecting, Connected };
 // "idle", "searching", "connecting", "connected".
 const char *LinkStateName(LinkState s);
 
+// Controller relay of the session's headset part.
+enum class LinkRelay {
+  None,     // its hello names no relay
+  NoKey,    // input=0
+  Offered,  // input=1
+  Refused,  // it answered kRelayTries relay hellos with "K 0"
+  Ready,    // it answered one with "K 1"
+};
+constexpr int kRelayTries = 3;        // relay hellos per session
+constexpr double kRelayRetryS = 1.2;  // s from a "K 0" to the next relay hello
+// "none", "no_key", "offered", "refused", "ready".
+const char *LinkRelayName(LinkRelay r);
+
 struct LinkStatus {
   LinkState state = LinkState::Idle;
   bool hello = false;          // the session's headset part sent its hello
@@ -46,6 +60,7 @@ struct LinkStatus {
   std::string picked_by;
   std::string error_code, error_text;  // link error: an E line with a code, or a calibration payload not used
   bool can_update = false;     // the session's part updates itself on RequestUpdate (its hello says update=1)
+  LinkRelay relay = LinkRelay::None;
   std::string update;          // last "I update:" text or "W update failed:" line; a new part version clears it
   double connected_at = -1;    // s, service clock
   double last_frame = -1;      // s, service clock, newest F line
@@ -88,6 +103,11 @@ class HeadsetLink {
   void Choose(const std::string &id);
   // Asks the connected part to update itself to the latest release. false: *error holds why it cannot.
   bool RequestUpdate(std::string *error);
+  // Controller relay: with wanted and a key, a part whose hello says input=1 gets the relay hello; key nullptr: no key.
+  void SetRelay(bool wanted, const RelayKey *key);
+  // Sends one relay line (text without code and line feed) from any thread; false unless the part answered "K 1" and
+  // the line was written.
+  bool SendRelay(const std::string &text);
 
   LinkStatus Status() const;
   // Registry facts for the app start rule: any entry; an entry last used with the current streamer.
@@ -107,10 +127,23 @@ class HeadsetLink {
   std::set<std::string> said_fail_;   // endpoints whose failed connect was reported
   std::string update_from_;           // part version at the last RequestUpdate
   LinkStatus st_;
+  // Writes to the session's stream and the relay state of the session; under write_m_.
+  std::mutex write_m_;
+  platform::TcpStream *stream_ = nullptr;  // the session's stream; nullptr outside a session
+  bool relay_wanted_ = false;
+  RelayKey relay_key_{};
+  std::string relay_nonce_;     // the part's newest nonce: the hello's, then each "N" line's
+  uint64_t relay_counter_ = 0;  // relay lines sent under relay_nonce_
+  bool relay_asked_ = false;    // a relay hello is sent and not answered with "K 0"
+  int relay_tries_ = 0;         // relay hellos sent after the session's hello
+  double relay_retry_at_ = 0;   // s, service clock: no relay hello before it
+  bool relay_ready_ = false;    // the part answered "K 1"
+  std::atomic<bool> write_failed_{false};  // a relay line was not written: the session ends
 
   void Loop();
   void Round();
   bool Session(const HeadsetCandidate &c, size_t others);
+  bool Write(const std::string &data);  // session thread: one write under write_m_
   void Emit(const char *code, std::vector<Field> fields);
   void SetState(LinkState s);
   bool Sleep(double s);

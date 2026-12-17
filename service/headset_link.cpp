@@ -27,6 +27,16 @@ const char *LinkStateName(LinkState s) {
   }
 }
 
+const char *LinkRelayName(LinkRelay r) {
+  switch (r) {
+    case LinkRelay::NoKey: return "no_key";
+    case LinkRelay::Offered: return "offered";
+    case LinkRelay::Refused: return "refused";
+    case LinkRelay::Ready: return "ready";
+    default: return "none";
+  }
+}
+
 HeadsetLink::HeadsetLink(LinkConfig config, Engine &engine, EventSink &events)
     : cfg_(std::move(config)), engine_(engine), events_(events) {
   registry_.Load(cfg_.registry_path, &events_);
@@ -84,6 +94,28 @@ bool HeadsetLink::RequestUpdate(std::string *error) {
   st_.update.clear();
   update_wanted_ = true;
   return true;
+}
+
+void HeadsetLink::SetRelay(bool wanted, const RelayKey *key) {
+  std::lock_guard<std::mutex> g(write_m_);
+  relay_wanted_ = wanted && key;
+  if (key) relay_key_ = *key;
+}
+
+bool HeadsetLink::SendRelay(const std::string &text) {
+  std::lock_guard<std::mutex> g(write_m_);
+  if (!stream_ || !relay_ready_) return false;
+  std::string line = SignRelayLine(relay_key_, relay_nonce_, relay_counter_++, text);
+  line += '\n';
+  if (stream_->WriteAll(line, 1.0)) return true;
+  relay_ready_ = false;
+  write_failed_ = true;
+  return false;
+}
+
+bool HeadsetLink::Write(const std::string &data) {
+  std::lock_guard<std::mutex> g(write_m_);
+  return stream_ && stream_->WriteAll(data, 1.0);
 }
 
 LinkStatus HeadsetLink::Status() const {
@@ -265,6 +297,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
     st_.error_text.clear();
     st_.hello = false;
     st_.can_update = false;
+    st_.relay = LinkRelay::None;
     st_.last_frame = -1;
   }
   update_wanted_ = false;
@@ -289,6 +322,16 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
     said_fail_.erase(key);
   }
   engine_.OnLinkReset();
+  {
+    std::lock_guard<std::mutex> g(write_m_);
+    stream_ = &s;
+    relay_nonce_.clear();
+    relay_counter_ = 0;
+    relay_tries_ = 0;
+    relay_retry_at_ = 0;
+    relay_asked_ = relay_ready_ = false;
+  }
+  write_failed_ = false;
   double start = platform::MonotonicSeconds();
   double quiet_after;
   {
@@ -331,12 +374,28 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
       ClockPing p;
       p.seq = ++seq;
       p.pc_ns = platform::MonotonicNanoseconds();
-      if (!s.WriteAll(FormatPing(p) + "\n", 1.0)) {
+      if (!Write(FormatPing(p) + "\n")) {
         end_reason = "write_failed";
         break;
       }
     }
-    if (update_wanted_.exchange(false) && !s.WriteAll(std::string(kUpdateRequest) + "\n", 1.0)) {
+    if (update_wanted_.exchange(false) && !Write(std::string(kUpdateRequest) + "\n")) {
+      end_reason = "write_failed";
+      break;
+    }
+    {
+      // The relay hello to a part whose hello says input=1, while relay lines are wanted.
+      std::lock_guard<std::mutex> g(write_m_);
+      if (relay_wanted_ && !relay_asked_ && !relay_nonce_.empty() && relay_tries_ < kRelayTries &&
+          now >= relay_retry_at_) {
+        relay_asked_ = true;
+        relay_tries_++;
+        std::string line = SignRelayLine(relay_key_, relay_nonce_, relay_counter_++, kRelayHello);
+        line += '\n';
+        if (!s.WriteAll(line, 1.0)) write_failed_ = true;
+      }
+    }
+    if (write_failed_.exchange(false)) {
       end_reason = "write_failed";
       break;
     }
@@ -433,6 +492,8 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
             if (!h.part.empty() || st_.part.empty()) st_.part = HelloPartVersion(h);
             st_.codename = h.codename;
             st_.can_update = h.update;
+            st_.relay = h.input < 0 ? LinkRelay::None
+                                    : h.input == 1 && ValidRelayNonce(h.nonce) ? LinkRelay::Offered : LinkRelay::NoKey;
             if (!st_.update.empty() && st_.part != update_from_) st_.update.clear();
             st_.hello = true;
             st_.sessions++;
@@ -450,6 +511,14 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
             registry_.Remember(r);
             registry_.Save();
           }
+          {
+            std::lock_guard<std::mutex> g(write_m_);
+            relay_nonce_ = h.input == 1 && ValidRelayNonce(h.nonce) ? h.nonce : std::string();
+            relay_counter_ = 0;
+            relay_tries_ = 0;
+            relay_retry_at_ = 0;
+            relay_asked_ = relay_ready_ = false;
+          }
           engine_.SetHeadset(ident);
           Emit("link.hello", {FStr("id", ident.id), FStr("model", ident.model), FStr("firmware", ident.firmware),
                               FStr("module", h.module), FStr("part", ident.part), FStr("codename", h.codename)});
@@ -458,6 +527,37 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
         case LineKind::Calibration: {
           CalibrationHeader ch;
           if (ParseCalibrationHeader(line, ch)) calib_need = (size_t)ch.len;
+          break;
+        }
+        case LineKind::Relay: {
+          // "K 0" to a relay hello: the next hello goes out kRelayRetryS later, kRelayTries hellos in all.
+          bool accepted = false, again = false;
+          if (!ParseRelayReply(line, &accepted)) break;
+          {
+            std::lock_guard<std::mutex> g(write_m_);
+            if (!relay_asked_ || relay_ready_) break;
+            relay_ready_ = accepted;
+            again = !accepted && relay_tries_ < kRelayTries;
+            if (again) {
+              relay_asked_ = false;
+              relay_retry_at_ = rx + kRelayRetryS;
+            }
+          }
+          if (again) break;
+          {
+            std::lock_guard<std::mutex> g(m_);
+            st_.relay = accepted ? LinkRelay::Ready : LinkRelay::Refused;
+          }
+          Emit("link.relay", {FStr("id", cur_id), FBool("accepted", accepted)});
+          break;
+        }
+        case LineKind::RelayNonce: {
+          std::string nonce;
+          if (!ParseRelayNonce(line, &nonce)) break;
+          std::lock_guard<std::mutex> g(write_m_);
+          if (relay_nonce_.empty()) break;
+          relay_nonce_ = nonce;
+          relay_counter_ = 0;
           break;
         }
         case LineKind::Text:
@@ -505,12 +605,18 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
       break;
     }
   }
+  {
+    std::lock_guard<std::mutex> g(write_m_);
+    stream_ = nullptr;
+    relay_ready_ = false;
+  }
   s.Close();
   std::string id;
   {
     std::lock_guard<std::mutex> g(m_);
     id = st_.id;
     st_.hello = false;
+    st_.relay = LinkRelay::None;
     st_.address.clear();
     st_.connected_at = -1;
     st_.state = wanted_ ? LinkState::Searching : LinkState::Idle;

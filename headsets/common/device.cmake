@@ -26,6 +26,7 @@ function(lhsync_device_daemon)
     "${LHSYNC_COMMON_DIR}/lhsyncd.c"
     "${LHSYNC_COMMON_DIR}/link_lines.c"
     "${LHSYNC_COMMON_DIR}/peers.c"
+    "${LHSYNC_COMMON_DIR}/relay_lines.c"
     ${A_SOURCES})
   target_include_directories(lhsyncd PRIVATE "${LHSYNC_COMMON_DIR}")
   target_compile_definitions(lhsyncd PRIVATE "LHSYNC_PART_VERSION=\"${LHSYNC_VERSION}\"")

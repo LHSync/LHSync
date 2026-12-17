@@ -171,7 +171,7 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
 
   // Message bars, one file each, over the aligned status.
   const char *warnings[] = {"restart_steamvr", "space_calibrator_loaded", "origin_offset_changed", "no_part",
-                            "part_old",        "level_none",              "update_available"};
+                            "part_old",        "level_none",              "relay_restart",         "update_available"};
   for (const char *code : warnings) {
     Sample s;
     s.name = std::string("status_warning_") + code;
@@ -224,6 +224,20 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     s.name = "settings_monado";
     s.model = SampleModel("aligned", app_version);
     s.model.host = "monado";
+    s.ui.tab = kTabSettings;
+    out.push_back(std::move(s));
+  }
+  // Settings with a headset part that takes controllers: the relay off, on with a part that has no relay key, and on.
+  const char *relay[][2] = {{"off", "offered"}, {"no_key", "no_key"}, {"on", "ready"}};
+  for (auto &r : relay) {
+    Sample s;
+    s.name = std::string("settings_relay_") + r[0];
+    s.model = SampleModel("aligned", app_version);
+    s.model.status.relay_part = r[1];
+    JVal on;
+    on.t = JVal::Bool;
+    on.b = std::string(r[0]) != "off";
+    s.model.status.settings.o.push_back({"controller_relay", on});
     s.ui.tab = kTabSettings;
     out.push_back(std::move(s));
   }

@@ -24,7 +24,8 @@ struct Command {
     // Setup.
     SetupInstall,       // arg: "install", "update" or "reinstall"
     SetupChooseDevice,  // id: adb serial
-    SetupSshInstall,    // id: module id; arg: user@address
+    SetupSshInstall,    // id: module id; arg: user@address; value: path of this PC's relay key file or empty (the
+                        // app sets it)
     SetupPcInstall,
     SetupPcUninstall,
     SetupMonado,        // on

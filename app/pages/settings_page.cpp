@@ -1,4 +1,4 @@
-// Settings tab: toggles, the headset choice and the Room row.
+// Settings tab: toggles, the controller relay, the headset choice and the Room row.
 #include "app/pages/page_util.h"
 
 namespace lhsync {
@@ -43,6 +43,29 @@ float BuildSettingsPage(PageContext &c) {
                               Str("toggle.on"), Str("toggle.off"),
                               std::string("cmd:set:") + t.key + ":" + (on ? "false" : "true"), live);
     y += kRowHeight + kRowGap;
+  }
+
+  // Controller relay: shown with a headset part that takes controllers, and while the setting is on.
+  {
+    bool on = m.Setting("controller_relay", false);
+    bool offered = !s.relay_part.empty() && s.relay_part != "none";
+    if (!monado && (on || offered)) {
+      Rect box = RowBox(c, y);
+      CardRow &r = c.scene.Add<CardRow>(Scene::Content, box, Str("setting.controller_relay"));
+      if (on) {
+        if (s.relay_part == "no_key") r.description = Str("setting.controller_relay.no_key");
+        else if (s.relay_part == "refused") r.description = Str("setting.controller_relay.refused");
+        else if (s.relay_part == "none") r.description = Str("setting.controller_relay.none");
+        else if (!s.relay_error.empty())
+          r.description = StrFill("setting.controller_relay.error", {{"text", s.relay_error}});
+      }
+      ToggleSwitch &t = c.scene.Add<ToggleSwitch>(
+          Scene::Content, c.measure, box.Right() - kRowRightPad, box.y + box.h / 2, on, Str("toggle.on"),
+          Str("toggle.off"), std::string("cmd:set:controller_relay:") + (on ? "false" : "true"), live);
+      r.description_right =
+          box.Right() - kRowRightPad - kToggleWidth - kToggleLabelGap - t.label_width - kRowControlGap;
+      y += kRowHeight + kRowGap;
+    }
   }
 
   // Headset choice.

@@ -252,6 +252,44 @@ HostStats FakeHost::Stats() {
 
 void FakeHost::StartApp() { start_apps_++; }
 
+bool FakeHost::SetInputCapture(bool on, std::string *error) {
+  if (!on) {
+    capture_ends_++;
+    capture_ = false;
+    return true;
+  }
+  std::lock_guard<std::mutex> g(m_);
+  if (!capture_error_.empty()) {
+    if (error) *error = capture_error_;
+    return false;
+  }
+  capture_starts_++;
+  capture_ = true;
+  return true;
+}
+
+void FakeHost::Hands(HostHand out[2]) {
+  std::lock_guard<std::mutex> g(m_);
+  for (int h = 0; h < 2; h++) {
+    out[h] = hands_[h];
+    if (!capture_) {
+      int device = out[h].device;
+      out[h] = HostHand();
+      out[h].device = device;
+    }
+  }
+}
+
+void FakeHost::SetHand(int hand, const HostHand &h) {
+  std::lock_guard<std::mutex> g(m_);
+  hands_[hand ? 1 : 0] = h;
+}
+
+void FakeHost::SetCaptureError(const std::string &error) {
+  std::lock_guard<std::mutex> g(m_);
+  capture_error_ = error;
+}
+
 void FakeHost::SetHmd(const HmdInfo &hmd) {
   std::lock_guard<std::mutex> g(m_);
   script_.hmd = hmd;

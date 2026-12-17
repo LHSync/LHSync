@@ -106,6 +106,9 @@ std::string StatusJson(const StatusInput &in, bool for_file) {
   }
 
   w.Key("recording").BeginObject().Key("on").Bool(in.recording).Key("path").Str(in.recording_path).EndObject();
+  w.Key("relay").BeginObject().Key("part").Str(l.hello ? LinkRelayName(l.relay) : "");
+  w.Key("capture").Bool(in.relay_capture).Key("error").Str(in.relay_error).Key("hands").Int(in.relay_hands);
+  w.EndObject();
   JVal settings;
   if (JParse(SettingsJson(in.settings), settings)) w.Key("settings").Value(settings);
   w.EndObject();

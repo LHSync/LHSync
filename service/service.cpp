@@ -29,10 +29,12 @@
 #include "platform/process.h"
 #include "service/activation.h"
 #include "service/control_server.h"
+#include "service/controller_relay.h"
 #include "service/headset_link.h"
 #include "service/headset_registry.h"
 #include "service/log_file.h"
 #include "service/recordings.h"
+#include "service/relay_key.h"
 #include "service/report.h"
 #include "service/status_message.h"
 
@@ -97,7 +99,16 @@ struct Service::Impl : HostPoseSink, EventSink {
   std::unique_ptr<Engine> engine;
   std::unique_ptr<GravityFilter> gravity;
   std::unique_ptr<HeadsetLink> link;
+  std::unique_ptr<ControllerRelay> relay;
   Settings settings;
+
+  // Controller relay (worker state).
+  RelayKey relay_key{};
+  bool have_relay_key = false;
+  bool capture_on = false;         // Host::SetInputCapture(true) succeeded and was not ended
+  double next_capture = 0;         // s, time of the next SetInputCapture(true) after a failure
+  std::string capture_error;       // reason of the last failure; "" after a success
+  LinkRelay part_relay = LinkRelay::None;  // relay of the last hello
 
   bool started = false, dormant = false;
   std::atomic<bool> run{false};
@@ -178,6 +189,7 @@ struct Service::Impl : HostPoseSink, EventSink {
 
   // HostPoseSink.
   void OnHeadPose(double t, const Quat &q, V3 p) override {
+    relay->OnHeadPose(q, p);
     if (head_source) {
       std::lock_guard<std::mutex> g(head_m);
       HeadSample s[kHeadSamplesMax];
@@ -198,6 +210,7 @@ struct Service::Impl : HostPoseSink, EventSink {
   }
 
   void OnDevicePose(int device, double t, V3 p, const Quat &q) override {
+    relay->OnDevicePose(device, p, q);
     engine->OnBodyPose(device, t, p);
     gravity->OnPose(device, t, p, q);
   }
@@ -276,7 +289,12 @@ struct Service::Impl : HostPoseSink, EventSink {
     lc.fast_for_s = opt.search_fast_for_s;
     link = std::make_unique<HeadsetLink>(lc, *engine, *this);
     link->SetHosts(settings.hosts);
+    relay = std::make_unique<ControllerRelay>(host, *link);
     recorder.SetMeta(Now(), MetaJson(LinkStatus()));
+    if (settings.controller_relay) {
+      UseRelayKey();
+      if (settings.enabled && have_relay_key) Capture(Now());
+    }
 
     started = true;
     run = true;
@@ -290,10 +308,15 @@ struct Service::Impl : HostPoseSink, EventSink {
     started = false;
     run = false;
     if (worker.joinable()) worker.join();
+    if (relay) relay->Stop();
     if (gravity_thread.joinable()) gravity_thread.join();
     for (auto &kv : open_sources) kv.second.src->Stop();
     open_sources.clear();
     if (link) link->Stop();
+    if (capture_on) {
+      host.SetInputCapture(false, nullptr);
+      capture_on = false;
+    }
     if (host_started) {
       host.Stop();
       host_started = false;
@@ -377,10 +400,12 @@ struct Service::Impl : HostPoseSink, EventSink {
       }
     }
 
+    Relay(now, mode, ls);
     if (sessions_seen > 0) {
       if (host_started) Stations(now);
       Transform x = engine->Tick(now);
       if (!settings.enabled) x = Transform();
+      relay->SetTransform(x);
       if (host_started) host.Apply(x, settings.hide_unplaced && ls.state == LinkState::Connected);
       if (host_started && now >= next_devices) {
         next_devices = now + kDevicesEveryS;
@@ -405,6 +430,51 @@ struct Service::Impl : HostPoseSink, EventSink {
       next_status = now + kStatusEveryS;
       Status(now, mode, ls);
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Controller relay
+
+  // Reads this PC's relay key, or writes a new one, and hands it to the link.
+  void UseRelayKey() {
+    if (!have_relay_key) {
+      have_relay_key = EnsureRelayKey(data_dir, relay_key);
+      Emit("relay.key", {FBool("ok", have_relay_key)});
+    }
+    link->SetRelay(settings.controller_relay && have_relay_key, have_relay_key ? &relay_key : nullptr);
+  }
+
+  // Starts the host's input capture; after a failure the next start is host_start_retry_s later.
+  void Capture(double now) {
+    if (capture_on || now < next_capture) return;
+    std::string err;
+    capture_on = host.SetInputCapture(true, &err);
+    if (!capture_on) next_capture = now + opt.host_start_retry_s;
+    if (capture_on || err != capture_error)
+      Emit("relay.capture", capture_on ? std::vector<Field>{FBool("on", true)}
+                                       : std::vector<Field>{FBool("on", false), FStr("error", err)});
+    capture_error = capture_on ? std::string() : err;
+  }
+
+  void EndCapture() {
+    next_capture = 0;
+    capture_error.clear();
+    if (!capture_on) return;
+    host.SetInputCapture(false, nullptr);
+    capture_on = false;
+    Emit("relay.capture", {FBool("on", false)});
+  }
+
+  // The capture runs while the settings controller_relay and enabled are on and this PC has a key, except with a
+  // lighthouse-tracked HMD and after a hello of a part that takes no relay lines of this PC; lines go out while the
+  // part answered the relay hello.
+  void Relay(double now, ActivationMode mode, const LinkStatus &ls) {
+    if (ls.hello) part_relay = ls.relay;
+    bool wanted = settings.controller_relay && settings.enabled && have_relay_key;
+    bool part_takes = sessions_seen == 0 || part_relay == LinkRelay::Offered || part_relay == LinkRelay::Ready;
+    if (wanted && mode != ActivationMode::LighthouseHmd && part_takes) Capture(now);
+    else EndCapture();
+    relay->SetActive(capture_on && ls.hello && ls.relay == LinkRelay::Ready);
   }
 
   void Stations(double now) {
@@ -481,6 +551,10 @@ struct Service::Impl : HostPoseSink, EventSink {
     if (host_started) in.host_stats = host.Stats();
     in.recording = recorder.recording();
     in.recording_path = in.recording ? platform::LogPath(recorder.path()) : "";
+    in.relay_capture = capture_on;
+    in.relay_error =
+        settings.controller_relay && !have_relay_key ? "the relay key file cannot be written" : capture_error;
+    in.relay_hands = relay->hands();
     in.settings = settings;
     if (mode != ActivationMode::LighthouseHmd) in.warnings = host.Warnings();
     if (mode == ActivationMode::Searching && ls.search_since >= 0 && now - ls.search_since >= opt.search_fast_for_s) {
@@ -699,6 +773,10 @@ struct Service::Impl : HostPoseSink, EventSink {
     Emit("settings.changed",
          {FStr("key", key), FStr("value", key == "hosts" ? Fmt("%d entries", (int)settings.hosts.size()) : JWrite(value))});
     link->SetHosts(settings.hosts);
+    if (key == "controller_relay") {
+      if (settings.controller_relay) UseRelayKey();
+      else link->SetRelay(false, have_relay_key ? &relay_key : nullptr);
+    }
     settings_level_ = settings.level_with_imu;
     if (!settings.level_with_imu) engine->SetGravity(false, M3());
     if (key == "record_sessions" && settings.record_sessions && sessions_seen > 0 && !recorder.recording())

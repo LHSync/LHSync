@@ -40,31 +40,31 @@ TEST_CASE("link lines: discovery") {
 TEST_CASE("link lines: hello") {
   char b[512];
   ll_identity id = Identity("seacliff");
-  int n = ll_hello(b, sizeof b, &id);
+  int n = ll_hello(b, sizeof b, &id, -1, nullptr);
   CHECK(std::string(b) ==
         "H QuestLHSync 1 serial=LHB-00000001 model=Test_Headset fw=12345678901234567 module=v2.0.0 part=2.0.0 "
         "codename=seacliff\n");
   CHECK(n == (int)std::string(b).size());
   id = Identity("");
   id.fw = "";
-  ll_hello(b, sizeof b, &id);
+  ll_hello(b, sizeof b, &id, -1, nullptr);
   CHECK(std::string(b) == "H QuestLHSync 1 serial=LHB-00000001 model=Test_Headset fw= module=v2.0.0 part=2.0.0\n");
   id = Identity(nullptr);
-  ll_hello(b, sizeof b, &id);
+  ll_hello(b, sizeof b, &id, -1, nullptr);
   CHECK(std::string(b) ==
         "H QuestLHSync 1 serial=LHB-00000001 model=Test_Headset fw=12345678901234567 module=v2.0.0 part=2.0.0\n");
-  CHECK(ll_hello(b, 40, &id) == -1);
+  CHECK(ll_hello(b, 40, &id, -1, nullptr) == -1);
 }
 
 TEST_CASE("link lines: a part that updates itself") {
   char b[512];
   ll_identity id = Identity("");
   id.update = 1;
-  ll_hello(b, sizeof b, &id);
+  ll_hello(b, sizeof b, &id, -1, nullptr);
   CHECK(std::string(b) ==
         "H QuestLHSync 1 serial=LHB-00000001 model=Test_Headset fw=12345678901234567 module=v2.0.0 part=2.0.0 "
         "update=1\n");
-  CHECK(ll_hello(b, 105, &id) == -1);  // the hello without update=1 fits
+  CHECK(ll_hello(b, 105, &id, -1, nullptr) == -1);  // the hello without update=1 fits
   CHECK(ll_is_update_request("R update"));
   CHECK(ll_is_update_request("R update\r"));
   for (const char *other : {"R updates", "R", "R  update", "P 1 2", ""}) CHECK_FALSE(ll_is_update_request(other));

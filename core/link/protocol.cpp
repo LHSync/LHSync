@@ -2,15 +2,19 @@
 
 #include <cerrno>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+#include "core/util/sha256.h"
 
 namespace lhsync {
 
 const char kDiscoveryRequest[] = "QLHS?";
 const char kLinkProduct[] = "QuestLHSync";
 const char kUpdateRequest[] = "R update";
+const char kRelayHello[] = "K";
 
 namespace {
 
@@ -89,6 +93,8 @@ LineKind KindOf(const std::string &line) {
     case 'I': return LineKind::Info;
     case 'W': return LineKind::Warning;
     case 'E': return LineKind::Error;
+    case 'K': return LineKind::Relay;
+    case 'N': return LineKind::RelayNonce;
     default: return LineKind::Unknown;
   }
 }
@@ -169,6 +175,8 @@ bool ParseHello(const std::string &line, LinkHello &out) {
     else if (k == "part") h.part = v;
     else if (k == "codename") h.codename = v;
     else if (k == "update") h.update = v == "1";
+    else if (k == "input") h.input = v == "1" ? 1 : 0;
+    else if (k == "nonce") h.nonce = v;
   }
   out = h;
   return true;
@@ -189,6 +197,8 @@ std::string FormatHello(const LinkHello &h) {
   AddField(s, "part", h.part);
   AddField(s, "codename", h.codename);
   if (h.update) s += " update=1";
+  if (h.input >= 0) s += h.input ? " input=1" : " input=0";
+  AddField(s, "nonce", h.nonce);
   return s;
 }
 
@@ -283,6 +293,155 @@ bool ParseMessage(const std::string &line, HeadsetMessage &out) {
     }
   }
   out = m;
+  return true;
+}
+
+bool ValidRelayNonce(const std::string &nonce_hex) {
+  uint8_t nonce[kRelayNonceBytes];
+  return FromHex(nonce_hex, nonce, sizeof nonce);
+}
+
+std::string RelayCode(const RelayKey &key, const std::string &nonce_hex, uint64_t counter, const std::string &text) {
+  uint8_t nonce[kRelayNonceBytes];
+  if (!FromHex(nonce_hex, nonce, sizeof nonce)) return std::string();
+  std::string msg((const char *)nonce, sizeof nonce);
+  for (int i = 7; i >= 0; i--) msg += (char)(uint8_t)(counter >> (8 * i));
+  msg += text;
+  Sha256Digest d = HmacSha256(key.data(), key.size(), msg.data(), msg.size());
+  return ToHex(d.data(), kRelayCodeDigits / 2);
+}
+
+std::string SignRelayLine(const RelayKey &key, const std::string &nonce_hex, uint64_t counter,
+                          const std::string &text) {
+  return text + " " + RelayCode(key, nonce_hex, counter, text);
+}
+
+bool CheckRelayLine(const RelayKey &key, const std::string &nonce_hex, uint64_t counter, const std::string &line,
+                    std::string *text) {
+  if (line.size() < kRelayCodeDigits + 2) return false;
+  size_t sp = line.size() - kRelayCodeDigits - 1;
+  if (line[sp] != ' ') return false;
+  std::string t = line.substr(0, sp), want = RelayCode(key, nonce_hex, counter, t);
+  if (want.empty()) return false;
+  unsigned diff = 0;
+  for (size_t i = 0; i < kRelayCodeDigits; i++) diff |= (unsigned)(want[i] ^ line[sp + 1 + i]);
+  if (diff) return false;
+  if (text) *text = t;
+  return true;
+}
+
+namespace {
+
+// A space and v with `decimals` digits after the point, written without the C locale.
+void AddFixed(std::string &s, double v, int decimals) {
+  if (!std::isfinite(v)) v = 0;
+  uint64_t scale = 1;
+  for (int i = 0; i < decimals; i++) scale *= 10;
+  double r = std::round(std::fabs(v) * (double)scale);
+  if (r > 9e15) r = 9e15;
+  uint64_t n = (uint64_t)r;
+  s += ' ';
+  if (v < 0 && n != 0) s += '-';
+  s += std::to_string(n / scale);
+  if (decimals <= 0) return;
+  std::string frac = std::to_string(n % scale);
+  s += '.';
+  s.append((size_t)decimals - frac.size(), '0');
+  s += frac;
+}
+
+// A number of digits with an optional sign and point ("-0.2500", "12"), read without the C locale.
+bool ReadFixed(const std::string &t, double &v) {
+  size_t i = 0;
+  bool neg = false;
+  if (i < t.size() && (t[i] == '-' || t[i] == '+')) neg = t[i++] == '-';
+  double whole = 0, frac = 0, div = 1;
+  size_t digits = 0;
+  for (; i < t.size() && t[i] >= '0' && t[i] <= '9'; i++, digits++) whole = whole * 10 + (t[i] - '0');
+  if (i < t.size() && t[i] == '.') {
+    for (i++; i < t.size() && t[i] >= '0' && t[i] <= '9'; i++, digits++) {
+      frac = frac * 10 + (t[i] - '0');
+      div *= 10;
+    }
+  }
+  if (i != t.size() || digits == 0 || digits > 30) return false;
+  v = whole + frac / div;
+  if (neg) v = -v;
+  return true;
+}
+
+bool ReadFloat(const std::string &t, float &v) {
+  double d;
+  if (!ReadFixed(t, d)) return false;
+  v = (float)d;
+  return true;
+}
+
+}  // namespace
+
+std::string FormatRelayHead(V3 p, const Quat &q) {
+  std::string s = "M";
+  for (double v : {p.x, p.y, p.z}) AddFixed(s, v, 4);
+  for (double v : {q.w, q.x, q.y, q.z}) AddFixed(s, v, 5);
+  return s;
+}
+
+bool ParseRelayHead(const std::string &text, V3 &p, Quat &q) {
+  std::vector<std::string> t = Tokens(text);
+  V3 v;
+  Quat r;
+  if (t.size() != 8 || t[0] != "M" || !ReadFixed(t[1], v.x) || !ReadFixed(t[2], v.y) || !ReadFixed(t[3], v.z) ||
+      !ReadFixed(t[4], r.w) || !ReadFixed(t[5], r.x) || !ReadFixed(t[6], r.y) || !ReadFixed(t[7], r.z))
+    return false;
+  p = v;
+  q = r;
+  return true;
+}
+
+std::string FormatRelayHand(const RelayHand &h) {
+  std::string s = h.hand ? "X 1" : "X 0";
+  for (double v : {h.p.x, h.p.y, h.p.z}) AddFixed(s, v, 4);
+  for (double v : {h.q.w, h.q.x, h.q.y, h.q.z}) AddFixed(s, v, 5);
+  s += ' ';
+  s += std::to_string((unsigned)h.buttons);
+  for (float v : {h.trigger, h.grip, h.stick_x, h.stick_y, h.pad_x, h.pad_y}) AddFixed(s, v, 3);
+  AddFixed(s, h.battery, 2);
+  return s;
+}
+
+bool ParseRelayHand(const std::string &text, RelayHand &out) {
+  std::vector<std::string> t = Tokens(text);
+  RelayHand h;
+  if (t.size() != 17 || t[0] != "X" || !ToInt(t[1], h.hand) || h.hand < 0 || h.hand > 1 || !ReadFixed(t[2], h.p.x) ||
+      !ReadFixed(t[3], h.p.y) || !ReadFixed(t[4], h.p.z) || !ReadFixed(t[5], h.q.w) || !ReadFixed(t[6], h.q.x) ||
+      !ReadFixed(t[7], h.q.y) || !ReadFixed(t[8], h.q.z) || !ToU32(t[9], h.buttons) || !ReadFloat(t[10], h.trigger) ||
+      !ReadFloat(t[11], h.grip) || !ReadFloat(t[12], h.stick_x) || !ReadFloat(t[13], h.stick_y) ||
+      !ReadFloat(t[14], h.pad_x) || !ReadFloat(t[15], h.pad_y) || !ReadFloat(t[16], h.battery))
+    return false;
+  out = h;
+  return true;
+}
+
+std::string FormatRelayRelease(int hand) { return hand ? "D 1" : "D 0"; }
+
+bool ParseRelayRelease(const std::string &text, int &hand) {
+  if (text == "D 0") hand = 0;
+  else if (text == "D 1") hand = 1;
+  else return false;
+  return true;
+}
+
+bool ParseRelayReply(const std::string &line, bool *accepted) {
+  if (line != "K 1" && line != "K 0") return false;
+  if (accepted) *accepted = line[2] == '1';
+  return true;
+}
+
+bool ParseRelayNonce(const std::string &line, std::string *nonce_hex) {
+  if (line.size() != 2 + 2 * kRelayNonceBytes || line[0] != 'N' || line[1] != ' ') return false;
+  std::string n = line.substr(2);
+  if (!ValidRelayNonce(n)) return false;
+  if (nonce_hex) *nonce_hex = n;
   return true;
 }
 

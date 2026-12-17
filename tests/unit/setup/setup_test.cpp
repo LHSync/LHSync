@@ -525,9 +525,9 @@ TEST_CASE("ssh install: validation, console start, check") {
   std::vector<std::string> calls;
   std::mutex mu;
   o.start_console = [&](const std::string &dir, const std::string &file, const std::string &script,
-                        const std::string &target, std::string *) {
+                        const std::string &target, const SshRelayKey &key, std::string *) {
     std::lock_guard<std::mutex> lock(mu);
-    calls.push_back(dir + "|" + file + "|" + script + "|" + target);
+    calls.push_back(dir + "|" + file + "|" + script + "|" + target + (key.file.empty() ? "" : "|" + key.file));
     return true;
   };
   SetupRunner r(o);
@@ -555,6 +555,51 @@ TEST_CASE("ssh install: validation, console start, check") {
   REQUIRE(calls.size() == 1);
   CHECK(calls[0] == env.parts + "|LHSync-frame.tar.gz|LHSync-frame/install.sh|deck@192.168.1.20");
   CHECK(env.Log().empty());  // no adb command
+}
+
+TEST_CASE("ssh install: a relay key file goes to a module whose manifest names the option") {
+  Env env("no_device.adbscript");
+  Responder resp("QLHS 1 LHF-00000001 47280 Steam_Frame idle part=2.0.0");
+  SetupRunner::Options o = Opts(env, FreePort(), resp.port());
+  const char *no_option = R"({"id": "plain", "version": "1.0.0",
+    "models": [{"name": "Plain One", "hmd_names": ["plain"]}],
+    "install": {"method": "ssh_script", "file": "plain.tar.gz", "script": "plain/install.sh"}})";
+  env.AddModule("plain", no_option, "plain.tar.gz");
+  std::vector<std::string> calls;
+  std::mutex mu;
+  o.start_console = [&](const std::string &, const std::string &file, const std::string &, const std::string &,
+                        const SshRelayKey &key, std::string *) {
+    std::lock_guard<std::mutex> lock(mu);
+    calls.push_back(file + "|" + key.option + "|" + key.file);
+    return true;
+  };
+  SetupRunner r(o);
+  r.Start();
+  const std::string key = env.root + "/relay.key";
+  auto run = [&](const char *id, const std::string &value) {
+    size_t before;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      before = calls.size();
+    }
+    Command c;
+    c.kind = Command::SetupSshInstall;
+    c.id = id;
+    c.arg = "deck@192.168.1.20";
+    c.value = value;
+    r.OnCommand(c);
+    REQUIRE(WaitUntil([&] {
+      std::lock_guard<std::mutex> lock(mu);
+      return calls.size() == before + 1;
+    }));
+    std::lock_guard<std::mutex> lock(mu);
+    return calls.back();
+  };
+  CHECK(run("frame", key) == "LHSync-frame.tar.gz|--relay-key-file|" + key);
+  CHECK(run("frame", "") == "LHSync-frame.tar.gz||");
+  CHECK(run("frame", env.root + "/relay\".key") == "LHSync-frame.tar.gz||");  // not a path for a command line
+  CHECK(run("frame", env.root + "/$(id).key") == "LHSync-frame.tar.gz||");
+  CHECK(run("plain", key) == "plain.tar.gz||");  // the manifest names no option
 }
 
 const char *kAddedModule =

@@ -26,6 +26,9 @@ struct StatusInput {
   HostStats host_stats;
   bool recording = false;
   std::string recording_path;  // as printed (platform::LogPath)
+  bool relay_capture = false;  // the host captures the hand controllers' inputs
+  std::string relay_error;     // reason the host captures nothing; "" when it captures or was not asked
+  int relay_hands = 0;         // hands the headset part holds
   Settings settings;
 };
 

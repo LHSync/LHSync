@@ -24,7 +24,7 @@ std::string SampleStatusJson(const std::string &state, const std::string &model_
 PageModel SampleModel(const std::string &state, const std::string &app_version);
 
 // The preview set: every tab in every state, each message bar, the Reset room dialog, the Headset expander open, the
-// Modules tab states.
+// controller relay row, the Modules tab states.
 std::vector<Sample> PreviewSamples(const std::string &app_version);
 
 // The states the preview renders, in order.

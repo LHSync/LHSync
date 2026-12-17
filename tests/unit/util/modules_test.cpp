@@ -134,6 +134,18 @@ TEST_CASE("modules: rules of a module of the modules folder") {
     s.replace(s.find("part/install.sh"), 15, script);
     CHECK_MESSAGE(ModuleFaultOf(Parsed(s), "ex_ssh", none) == "install.script is not a relative path", script);
   }
+
+  // install.relay_key: the option of the script that takes a relay key.
+  CHECK(Parsed(kSsh).relay_key.empty());
+  std::string with_key = kSsh;
+  with_key.replace(with_key.find("\"script\""), 8, "\"relay_key\": \"--relay-key-file\", \"script\"");
+  CHECK(Parsed(with_key).relay_key == "--relay-key-file");
+  CHECK(ModuleFaultOf(Parsed(with_key), "ex_ssh", none).empty());
+  for (const char *option : {"relay-key", "-k", "--", "--Relay", "--relay key", "--relay;reboot"}) {
+    std::string s = with_key;
+    s.replace(s.find("--relay-key-file"), 16, option);
+    CHECK_MESSAGE(ModuleFaultOf(Parsed(s), "ex_ssh", none) == "install.relay_key is not an option name", option);
+  }
 }
 
 TEST_CASE("modules: a modules folder") {

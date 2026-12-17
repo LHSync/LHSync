@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 
 #include "core/link/protocol.h"
@@ -180,4 +181,141 @@ TEST_CASE("headset messages") {
 TEST_CASE("value encoding") {
   CHECK(EncodeValue("Quest Pro 2") == "Quest_Pro_2");
   CHECK(DecodeValue("Quest_Pro_2") == "Quest Pro 2");
+}
+
+namespace {
+
+// Key 00 01 .. 1f and nonce a0 a1 .. af: the reference codes below were computed with another HMAC-SHA-256.
+RelayKey TestKey() {
+  RelayKey k;
+  for (size_t i = 0; i < k.size(); i++) k[i] = (uint8_t)i;
+  return k;
+}
+const char kTestNonce[] = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf";
+
+}  // namespace
+
+TEST_CASE("hello: the relay fields") {
+  LinkHello h;
+  REQUIRE(ParseHello("H QuestLHSync 1 serial=S model=M fw=F module=v2.1.0 part=2.1.0", h));
+  CHECK(h.input == -1);
+  CHECK(h.nonce.empty());
+  REQUIRE(ParseHello("H QuestLHSync 1 serial=S model=M part=2.1.0 input=0", h));
+  CHECK(h.input == 0);
+  REQUIRE(ParseHello(std::string("H QuestLHSync 1 serial=S model=M part=2.1.0 input=1 nonce=") + kTestNonce, h));
+  CHECK(h.input == 1);
+  CHECK(h.nonce == kTestNonce);
+  LinkHello back;
+  REQUIRE(ParseHello(FormatHello(h), back));
+  CHECK(back.input == 1);
+  CHECK(back.nonce == kTestNonce);
+  LinkHello plain;
+  plain.serial = "S";
+  CHECK(FormatHello(plain).find("input") == std::string::npos);
+  CHECK(FormatHello(plain).find("nonce") == std::string::npos);
+  CHECK(KindOf("K 1") == LineKind::Relay);
+}
+
+TEST_CASE("relay: the code of a line") {
+  RelayKey key = TestKey();
+  CHECK(RelayCode(key, kTestNonce, 0, "K") == "f3aad3d61f43d393");
+  CHECK(RelayCode(key, kTestNonce, 258, "D 1") == "e56cbeb7fe586302");
+  CHECK(SignRelayLine(key, kTestNonce, 0, "K") == "K f3aad3d61f43d393");
+  CHECK(RelayCode(key, "a0a1", 0, "K").empty());  // not a nonce
+  CHECK(ValidRelayNonce(kTestNonce));
+  CHECK_FALSE(ValidRelayNonce(""));
+  CHECK_FALSE(ValidRelayNonce("a0a1a2a3a4a5a6a7a8a9aaabacadaea"));
+  CHECK_FALSE(ValidRelayNonce("g0a1a2a3a4a5a6a7a8a9aaabacadaeaf"));
+
+  std::string text;
+  REQUIRE(CheckRelayLine(key, kTestNonce, 258, "D 1 e56cbeb7fe586302", &text));
+  CHECK(text == "D 1");
+  CHECK_FALSE(CheckRelayLine(key, kTestNonce, 257, "D 1 e56cbeb7fe586302", &text));  // another counter
+  CHECK_FALSE(CheckRelayLine(key, kTestNonce, 258, "D 0 e56cbeb7fe586302", &text));  // another text
+  CHECK_FALSE(CheckRelayLine(key, kTestNonce, 258, "D 1 e56cbeb7fe586303", &text));  // another code
+  CHECK_FALSE(CheckRelayLine(key, kTestNonce, 258, "D 1", &text));                   // no code
+  CHECK_FALSE(CheckRelayLine(key, "00a1a2a3a4a5a6a7a8a9aaabacadaeaf", 258, "D 1 e56cbeb7fe586302", &text));
+  RelayKey other = key;
+  other[31] ^= 1;
+  CHECK_FALSE(CheckRelayLine(other, kTestNonce, 258, "D 1 e56cbeb7fe586302", &text));
+}
+
+TEST_CASE("relay: head, hand and release lines") {
+  std::string head = FormatRelayHead(V3{0.1, 1.65, -0.25}, Quat{0.5, -0.5, 0.5, 0.5});
+  CHECK(head == "M 0.1000 1.6500 -0.2500 0.50000 -0.50000 0.50000 0.50000");
+  V3 p;
+  Quat q;
+  REQUIRE(ParseRelayHead(head, p, q));
+  CHECK(p.y == doctest::Approx(1.65));
+  CHECK(q.x == doctest::Approx(-0.5));
+  CHECK_FALSE(ParseRelayHead("M 0 0 0 1 0 0", p, q));
+  CHECK_FALSE(ParseRelayHead(head + " 1", p, q));
+
+  RelayHand h;
+  h.hand = 1;
+  h.p = V3{-0.2, 1.1, 0.35};
+  h.q = Quat{1, 0, 0, 0};
+  h.buttons = kRelaySystem | kRelayTrigger | kRelayTrackpadTouch;
+  h.trigger = 0.75f;
+  h.grip = 0.5f;
+  h.stick_x = -1;
+  h.stick_y = 0.25f;
+  h.pad_x = 0.125f;
+  h.pad_y = -0.5f;
+  h.battery = 0.82f;
+  std::string line = FormatRelayHand(h);
+  CHECK(line ==
+        "X 1 -0.2000 1.1000 0.3500 1.00000 0.00000 0.00000 0.00000 97 0.750 0.500 -1.000 0.250 0.125 -0.500 0.82");
+  RelayHand back;
+  REQUIRE(ParseRelayHand(line, back));
+  CHECK(back.hand == 1);
+  CHECK(back.p.z == doctest::Approx(0.35));
+  CHECK(back.buttons == 97u);
+  CHECK(back.trigger == doctest::Approx(0.75f));
+  CHECK(back.pad_y == doctest::Approx(-0.5f));
+  CHECK(back.battery == doctest::Approx(0.82f));
+  CHECK_FALSE(ParseRelayHand("X 2 0 0 0 1 0 0 0 0 0 0 0 0 0 0 -1", back));  // hand 2
+  CHECK_FALSE(ParseRelayHand("X 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0", back));     // a field short
+  CHECK_FALSE(ParseRelayHand(line + " x", back));
+
+  CHECK(FormatRelayRelease(0) == "D 0");
+  CHECK(FormatRelayRelease(1) == "D 1");
+  int hand = -1;
+  REQUIRE(ParseRelayRelease("D 1", hand));
+  CHECK(hand == 1);
+  CHECK_FALSE(ParseRelayRelease("D 2", hand));
+
+  bool accepted = false;
+  REQUIRE(ParseRelayReply("K 1", &accepted));
+  CHECK(accepted);
+  REQUIRE(ParseRelayReply("K 0", &accepted));
+  CHECK_FALSE(accepted);
+  CHECK_FALSE(ParseRelayReply("K", &accepted));
+  CHECK_FALSE(ParseRelayReply("K 2", &accepted));
+
+  std::string nonce;
+  CHECK(KindOf(std::string("N ") + kTestNonce) == LineKind::RelayNonce);
+  REQUIRE(ParseRelayNonce(std::string("N ") + kTestNonce, &nonce));
+  CHECK(nonce == kTestNonce);
+  CHECK_FALSE(ParseRelayNonce("N a0a1", &nonce));
+  CHECK_FALSE(ParseRelayNonce(std::string("N ") + kTestNonce + "00", &nonce));
+  CHECK_FALSE(ParseRelayNonce(std::string("N  ") + kTestNonce, &nonce));
+  CHECK_FALSE(ParseRelayNonce(std::string("K ") + kTestNonce, &nonce));
+}
+
+TEST_CASE("relay: the numbers of a line do not follow the C locale") {
+  // Rounding, a negative value that rounds to zero, values that are not numbers.
+  CHECK(FormatRelayHead(V3{0.00004, -0.00004, 12345.67891}, Quat{1, -1e-9, 0.123456, -0.999996}) ==
+        "M 0.0000 0.0000 12345.6789 1.00000 0.00000 0.12346 -1.00000");
+  CHECK(FormatRelayHead(V3{std::nan(""), HUGE_VAL, -HUGE_VAL}, Quat{}) ==
+        "M 0.0000 0.0000 0.0000 1.00000 0.00000 0.00000 0.00000");
+  V3 p;
+  Quat q;
+  REQUIRE(ParseRelayHead("M 1 -2.5 +0.25 1 0 0 0", p, q));
+  CHECK(p.x == 1);
+  CHECK(p.y == -2.5);
+  CHECK(p.z == 0.25);
+  for (const char *bad : {"M 1,5 0 0 1 0 0 0", "M 1e3 0 0 1 0 0 0", "M . 0 0 1 0 0 0", "M nan 0 0 1 0 0 0",
+                          "M 0x10 0 0 1 0 0 0", "M 1.2.3 0 0 1 0 0 0", "M - 0 0 1 0 0 0"})
+    CHECK_MESSAGE(!ParseRelayHead(bad, p, q), bad);
 }

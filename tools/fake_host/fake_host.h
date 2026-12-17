@@ -76,8 +76,14 @@ class FakeHost : public Host {
   std::vector<std::string> Warnings() override;
   HostStats Stats() override;
   void StartApp() override;
+  bool SetInputCapture(bool on, std::string *error) override;
+  void Hands(HostHand out[2]) override;
 
   // Test controls.
+  // The hand Hands() reports while the capture is on; without the capture its inputs are absent.
+  void SetHand(int hand, const HostHand &h);
+  // A text: SetInputCapture(true) fails with it. "": it succeeds.
+  void SetCaptureError(const std::string &error);
   void SetHmd(const HmdInfo &hmd);
   // Replaces the script's station steps by one list from now on; present false: Stations() returns false.
   void SetStations(const std::vector<StationPose> &stations, bool present);
@@ -95,6 +101,9 @@ class FakeHost : public Host {
   std::vector<ApplyCall> applies() const;  // the last 4096 calls
   double first_active_apply() const;       // s, service clock; < 0: none
   int stations_calls() const { return stations_calls_; }
+  int capture_starts() const { return capture_starts_; }  // SetInputCapture(true) calls that returned true
+  int capture_ends() const { return capture_ends_; }      // SetInputCapture(false) calls
+  bool capture() const { return capture_; }
 
  private:
   std::string name_, title_;
@@ -104,7 +113,10 @@ class FakeHost : public Host {
   bool stations_override_ = false;
   StationStep override_;
   std::atomic<int> start_calls_{0}, starts_{0}, stops_{0}, start_apps_{0}, stations_calls_{0};
-  std::atomic<bool> started_{false};
+  std::atomic<int> capture_starts_{0}, capture_ends_{0};
+  std::atomic<bool> started_{false}, capture_{false};
+  HostHand hands_[2];
+  std::string capture_error_;
   std::atomic<HostPoseSink *> sink_{nullptr};
   std::mutex sink_m_;  // held while a sink call runs
   std::thread poses_;

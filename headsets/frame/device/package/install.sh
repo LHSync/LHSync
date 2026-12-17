@@ -1,9 +1,29 @@
 #!/bin/sh
-# LHSync for the Steam Frame. --keep-steamvr: SteamVR on the headset is not restarted.
+# LHSync for the Steam Frame.
+#   --keep-steamvr     SteamVR on the headset is not restarted
+#   --relay-key-file <file>  stores the relay key of a PC (a file of 64 hex digits) and deletes the file: the headset
+#                            takes that PC's controllers
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KEEP_STEAMVR=0
-[ "${1:-}" = --keep-steamvr ] && KEEP_STEAMVR=1
+RELAY_KEY=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --keep-steamvr) KEEP_STEAMVR=1 ;;
+    --relay-key-file)
+      [ -f "${2:-}" ] && [ -r "$2" ] || { echo "--relay-key-file takes a readable file" >&2; exit 1; }
+      RELAY_KEY=$(tr -d ' \t\r\n' < "$2")
+      rm -f "$2"
+      shift
+      case $RELAY_KEY in
+        *[!0-9a-fA-F]*) RELAY_KEY= ;;
+      esac
+      [ ${#RELAY_KEY} -eq 64 ] || { echo "the relay key file does not hold 64 hex digits" >&2; exit 1; }
+      ;;
+    *) echo "unknown option $1 (options: --keep-steamvr, --relay-key-file <file>)" >&2; exit 1 ;;
+  esac
+  shift
+done
 VERSION=$(cat "$HERE/VERSION")
 DEST=$HOME/.local/share/lhsync
 UNIT=$HOME/.config/systemd/user/lhsync.service
@@ -28,15 +48,22 @@ if [ -d "$OLD_DEST" ]; then
 fi
 
 systemctl --user stop lhsync.service 2>/dev/null || true
-mkdir -p "$DEST/lhsync_frame/bin/linuxarm64" "$(dirname "$UNIT")"
+mkdir -p "$DEST/lhsync_frame/bin/linuxarm64" "$DEST/lhsync_frame/resources/input" "$(dirname "$UNIT")"
 # Each file is copied next to the old one, then renamed over it; a loaded old driver keeps its file.
 put() { cp "$HERE/$1" "$DEST/$1.new" && chmod "$2" "$DEST/$1.new" && mv -f "$DEST/$1.new" "$DEST/$1"; }
 put lhsyncd 755
 put lhsync_frame/driver.vrdrivermanifest 644
 put lhsync_frame/bin/linuxarm64/driver_lhsync_frame.so 755
+put lhsync_frame/resources/input/lhsync_controller_profile.json 644
+put lhsync_frame/resources/input/lhsync_controller_bindings.json 644
 put update.sh 755
 put VERSION 644
 cp "$HERE/lhsync.service" "$UNIT"
+if [ -n "$RELAY_KEY" ]; then
+  (umask 077 && echo "$RELAY_KEY" > "$DEST/relay.key.new")
+  mv -f "$DEST/relay.key.new" "$DEST/relay.key"
+  echo "relay key stored in $DEST/relay.key"
+fi
 
 "$VRPATHREG" adddriver "$DEST/lhsync_frame" >/dev/null 2>&1 || { echo "vrpathreg adddriver failed" >&2; exit 1; }
 systemctl --user daemon-reload

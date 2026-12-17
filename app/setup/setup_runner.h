@@ -14,6 +14,7 @@
 #include "app/pages/model.h"
 #include "app/setup/adb.h"
 #include "app/setup/root_module.h"
+#include "app/setup/ssh.h"
 #ifdef __linux__
 #include "app/setup/pc_install_linux.h"
 #endif
@@ -24,7 +25,8 @@ namespace setup {
 class SetupRunner {
  public:
   using ConsoleFn = std::function<bool(const std::string &parts_dir, const std::string &file,
-                                       const std::string &script, const std::string &target, std::string *error)>;
+                                       const std::string &script, const std::string &target, const SshRelayKey &key,
+                                       std::string *error)>;
   struct Options {
     std::string adb_exe;               // "" : adb_found false
     std::vector<Module> builtin;       // the built-in modules, each with dir set to the folder of its install.file
@@ -84,7 +86,8 @@ class SetupRunner {
   // "adb connect" to each device that announces adb over TCP (mDNS service _adb._tcp).
   void ConnectAnnounced(const Adb &adb);
   void Install(const Adb &adb);
-  void SshInstall(const std::string &manifest_id, const std::string &target);
+  // key_file: path of this PC's relay key file, or empty; it goes to a module whose manifest names the option.
+  void SshInstall(const std::string &manifest_id, const std::string &target, const std::string &key_file);
   void PcRound(const pages::Command *cmd);
   std::vector<uint32_t> Targets() const;
   // The adb_root_module module whose codenames hold a prefix of `codename`; nullptr when none does.
