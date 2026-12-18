@@ -600,6 +600,15 @@ void GravityFilter::Report(double now) {
               : std::fabs(g / kG - 1) > kMaxGErr               ? 3
                                                                : 0;
   if (rec_) rec_(now, Fmt("I gravity %.5f %.5f %.4f %.4f %d %d", f.tx * kDeg, f.tz * kDeg, f.sd, g, f.devs, state));
+  if (held_ && state == 0) {
+    double off = std::hypot(f.tx - held_tx_, f.tz - held_tz_) * kDeg;
+    if (off > std::max(kReleaseDeg, kReleaseSds * f.sd)) {
+      held_ = false;
+      settle_since_ = now;  // the fit is applied from now on, and held again kHoldAfter later
+      Emit(now, "gravity.released", {FNum("tilt_deg", deg, 2), FNum("held_deg", std::hypot(held_tx_, held_tz_) * kDeg, 2),
+                                     FNum("off_deg", off, 2), FNum("sd_deg", f.sd, 2)});
+    }
+  }
   if (!held_) {
     if (state != 0) settle_since_ = -1;
     else if (settle_since_ < 0) settle_since_ = now;

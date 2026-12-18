@@ -83,6 +83,10 @@ struct Engine::Impl {
     std::lock_guard<std::mutex> g(rec_m);
     if (recorder) recorder->Write(t, line);
   }
+  void RecordState(double t, const char *key, const std::string &line) {
+    std::lock_guard<std::mutex> g(rec_m);
+    if (recorder) recorder->WriteState(t, key, line);
+  }
   bool Recording() {
     std::lock_guard<std::mutex> g(rec_m);
     return recorder != nullptr;
@@ -191,7 +195,7 @@ void Engine::SetStations(const StationSnapshot &stations) {
     changed = text != impl_->snapshot_text;
     if (changed) impl_->snapshot_text = text;
   }
-  if (changed && !text.empty()) impl_->Record(impl_->now.load(), text);
+  if (changed && !text.empty()) impl_->RecordState(impl_->now.load(), "stations", text);
 }
 
 void Engine::SetStreamer(const std::string &id) { impl_->core->SetStreamer(id); }
@@ -199,7 +203,7 @@ void Engine::SetStreamer(const std::string &id) { impl_->core->SetStreamer(id); 
 bool Engine::GravityFrame(M3 &C, M3 &turn, std::string &key) { return impl_->core->GravityFrame(C, turn, key); }
 
 void Engine::SetGravity(bool on, const M3 &tilt) {
-  if (impl_->Recording()) impl_->Record(impl_->now.load(), GravityCommandLine(on, tilt));
+  if (impl_->Recording()) impl_->RecordState(impl_->now.load(), "gravity", GravityCommandLine(on, tilt));
   impl_->gravity = on;
   impl_->core->SetGravity(on, tilt);
 }
@@ -214,7 +218,7 @@ Transform Engine::Tick(double now) {
 }
 
 void Engine::SetPaused(bool paused) {
-  if (impl_->Recording()) impl_->Record(impl_->now.load(), PauseCommandLine(paused));
+  if (impl_->Recording()) impl_->RecordState(impl_->now.load(), "pause", PauseCommandLine(paused));
   impl_->paused = paused;
   impl_->core->SetPaused(paused);
 }
