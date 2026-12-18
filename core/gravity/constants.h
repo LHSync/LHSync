@@ -40,6 +40,9 @@ constexpr double kApplySd = 0.25;      // 0.25 deg: a tilt with at most this spr
 constexpr double kStopFactor = 1.5;    // an applied tilt stops at a spread above kApplySd * kStopFactor
 // 1200 s, 0.12 deg: a tilt applied for kHoldAfter with a spread of at most kHoldSd is held for the reference frame.
 constexpr double kHoldAfter = 1200, kHoldSd = 0.12;
+// 0.3 deg, 3: a held tilt is let go when a fit that could be applied (state 0) is further from it than kReleaseDeg and
+// kReleaseSds times its spread: the reference frame turned (a driver that keeps relearning its room tilts it).
+constexpr double kReleaseDeg = 0.3, kReleaseSds = 3;
 constexpr double kMaxTilt = 10;        // 10 deg: largest tilt applied.
 constexpr double kMaxGErr = 0.02;      // |G| within 2 % of g
 constexpr double kSigG = 0.05;         // 0.05 m/s^2: spread of |G| before data
