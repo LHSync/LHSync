@@ -176,7 +176,13 @@ class Solver {
   double kept_said_ = -1e18;  // time of the last align.candidate_refused event
   std::map<int, double> held_h_;  // s the locked, pinned fit held each height (kHeightBin steps)
   double held_t_ = -1e18;  // time of the Step that last added to held_h_
-  bool KeptHeight(double &h) const;  // the most held height, once held kHeightKeep s
+  // The most held height of held, once held kHeightKeep s.
+  static bool KeptHeight(const std::map<int, double> &held, double &h);
+  // The alignment and held heights before the last carried jump, until the carried fit has inliers after it.
+  bool has_unc_ = false;
+  X4 unc_x_{};
+  std::map<int, double> unc_h_;
+  double unc_t_ = 0;
 
   Rays GetRays(double t0);
   void Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, double gate, std::vector<int> &cnt) const;

@@ -246,6 +246,29 @@ TEST_CASE("solver: Carry moves the alignment and the sightings with the headset 
   int after = 0;
   for (const std::string &l : ev.lines) after += l.rfind("align.acquired ", 0) == 0;
   CHECK(after == acquired);
+  CHECK(!ev.Has("align.jump_undone "));
+}
+
+TEST_CASE("solver: a carried jump is undone when the headset space moved back") {
+  Room room;
+  Events ev;
+  Solver s(ev.Fn(), 1, {});
+  room.Place(s);
+  REQUIRE(Acquires(s, room, 0));
+  for (double t = 40; t < 200; t += 1) {  // a kept height
+    room.Rays(s, t, t + 1);
+    s.Step(t + 1);
+  }
+  Alignment before = s.x();
+  s.Carry(200, 0.0, V3{0.6, 0.7, -0.8});
+  // Sightings in the space before the jump: the alignment before it comes back within 5 s.
+  for (double t = 200; t < 205; t += 1) {
+    room.Rays(s, t, t + 1);
+    s.Step(t + 1);
+  }
+  CHECK(ev.Has("align.jump_undone "));
+  CHECK(std::fabs(Wrap(s.x().yaw - before.yaw)) * kDeg < 0.2);
+  CHECK(norm(s.x().t - before.t) < 0.02);
 }
 
 TEST_CASE("solver: before the first alignment, acquisition uses the rays of ACQ_COLD") {

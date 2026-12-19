@@ -270,7 +270,8 @@ bool ParseScenario(const std::string &text, Scenario &s, std::string *error) {
       if (kind == "freeze") e.kind = HostEventSpec::Freeze;
       else if (kind == "break") e.kind = HostEventSpec::Break;
       else if (kind == "recenter") e.kind = HostEventSpec::Recenter;
-      else if (r.ok) r.Fail(w + ".kind is not freeze, break or recenter");
+      else if (kind == "drift") e.kind = HostEventSpec::Drift;
+      else if (r.ok) r.Fail(w + ".kind is not freeze, break, recenter or drift");
       r.Num(v, w, "t_s", e.t_s);
       r.Num(v, w, "duration_s", e.duration_s);
       r.Num(v, w, "yaw_deg", e.yaw_deg);

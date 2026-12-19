@@ -96,6 +96,8 @@ constexpr double kBodyCorr = 0.2;   // correlation
 // The kept height: the time the locked and pinned fit held each height (kHeightBin steps).
 constexpr double kHeightBin = 0.05;    // m
 constexpr double kHeightTol = 0.2;     // m
+// A candidate within kReturnNear (largest station displacement) of the alignment before a carried jump returns to it.
+constexpr double kReturnNear = 0.3;    // m
 constexpr double kHeightKeep = 120.0;  // s
 
 // Realign: candidates within kRefuseNear (largest station displacement) of the dropped alignment are refused for

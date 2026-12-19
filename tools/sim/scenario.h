@@ -61,10 +61,10 @@ struct SegmentSpec {
 };
 
 struct HostEventSpec {
-  enum Kind { Freeze, Break, Recenter } kind = Freeze;
+  enum Kind { Freeze, Break, Recenter, Drift } kind = Freeze;
   double t_s = 0;
-  double duration_s = 0;  // Freeze and Break
-  double yaw_deg = 0;     // Recenter, and Break with a move of headset space at its end
+  double duration_s = 0;  // Freeze, Break and Drift
+  double yaw_deg = 0;     // Recenter, Drift (moved evenly over duration_s), and Break with a move at its end
   V3 t_m;
 };
 
