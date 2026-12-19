@@ -7,7 +7,8 @@
   subst   --in <file> --out <file> KEY=VALUE...
           Replaces each @KEY@ with VALUE.
   fetch   --url <url> --sha256 <hex> --out <file> [--xz]
-          Downloads url (unpacks it with xz when --xz is given) to out. The SHA-256 of the result must equal hex.
+          Downloads url in up to 5 tries (unpacks it with xz when --xz is given) to out. The SHA-256 of the result
+          must equal hex.
           An existing out with that SHA-256 is kept.
   pack    --out <file.zip | file.tar.gz> [--prefix <dir/>] ENTRY...
           ENTRY: <t|b>,<octal mode>,<archive name>=<source path>. t: text, written with LF line ends; b: binary.
@@ -16,15 +17,18 @@
 import argparse
 import gzip
 import hashlib
+import http.client
 import io
 import lzma
 import os
 import re
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 
+FETCH_TRIES = 5
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)
 FIXED_EPOCH = 1767225600  # 2026-01-01 00:00:00 UTC
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"\s*$')
@@ -80,8 +84,16 @@ def cmd_fetch(a):
             if sha256(f.read()) == a.sha256:
                 return
     print(f"fetch: {a.url}")
-    with urllib.request.urlopen(a.url, timeout=120) as r:
-        data = r.read()
+    for left in range(FETCH_TRIES - 1, -1, -1):
+        try:
+            with urllib.request.urlopen(a.url, timeout=120) as r:
+                data = r.read()
+            break
+        except (OSError, http.client.HTTPException) as e:
+            if not left:
+                raise
+            print(f"fetch: {e}; {left} more tries")
+            time.sleep(5)
     if a.xz:
         data = lzma.decompress(data)
     got = sha256(data)

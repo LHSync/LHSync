@@ -18,7 +18,8 @@ runtime_sha=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 fetch() {
     # fetch <url> <file> <sha256>
     if [ ! -f "$2" ] || [ "$(sha256sum "$2" | cut -d' ' -f1)" != "$3" ]; then
-        curl -fsSL -o "$2.part" "$1"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
+            -o "$2.part" "$1"
         mv "$2.part" "$2"
     fi
     got=$(sha256sum "$2" | cut -d' ' -f1)

@@ -36,6 +36,7 @@ import argparse
 import fnmatch
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -389,15 +390,27 @@ def extract_adb(archive, pin, out_dir, epoch):
             print("%s  %s" % (sha256_file(target), os.path.basename(dest)))
 
 
+DOWNLOAD_TRIES = 5
+
+
 def download_and_extract(url, out_dir, prefix, suffix, extract):
-    """Downloads url into a temporary file in out_dir, calls extract(path) and removes the file."""
+    """Downloads url in up to DOWNLOAD_TRIES tries into a temporary file in out_dir, calls extract(path) and removes
+    the file."""
     os.makedirs(out_dir, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=out_dir)
     os.close(fd)
     try:
         print("download %s" % url)
-        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
-            shutil.copyfileobj(r, f)
+        for left in range(DOWNLOAD_TRIES - 1, -1, -1):
+            try:
+                with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+                    shutil.copyfileobj(r, f)
+                break
+            except (OSError, http.client.HTTPException) as e:
+                if not left:
+                    raise
+                print("download failed: %s; %d more tries" % (e, left))
+                time.sleep(5)
         extract(tmp)
     finally:
         os.remove(tmp)
