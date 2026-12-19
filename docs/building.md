@@ -1,6 +1,7 @@
 # Building
 
-Windows: Visual Studio 2022 (x64 C++), CMake 3.24, Python 3. Linux: g++ 11, CMake 3.24, Ninja, Python 3, SDL2.
+Windows: Visual Studio 2022 or 2026 (x64 C++), CMake 3.24 (4.2 for Visual Studio 2026), Python 3.
+Linux: g++ 11, CMake 3.24, Ninja, Python 3, SDL2.
 
 ```
 cmake --preset windows
