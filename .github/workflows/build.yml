@@ -116,7 +116,9 @@ jobs:
         shell: pwsh
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "innosetup.exe"
-          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe
+          curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 30 `
+            -o $exe $env:INNO_URL
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup download: curl exit code $LASTEXITCODE" }
           $got = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           if ($got -ne $env:INNO_SHA256) { throw "Inno Setup SHA-256 $got, pinned $env:INNO_SHA256" }
           $dir = Join-Path $env:RUNNER_TEMP "inno"
@@ -300,7 +302,8 @@ jobs:
           set -eu
           url=https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" "$url"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
+            -o "$RUNNER_TEMP/actionlint.tar.gz" "$url"
           echo "$sha  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color .github/workflows/build.yml
@@ -352,7 +355,9 @@ jobs:
         shell: pwsh
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "innosetup.exe"
-          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe
+          curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 30 `
+            -o $exe $env:INNO_URL
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup download: curl exit code $LASTEXITCODE" }
           $got = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           if ($got -ne $env:INNO_SHA256) { throw "Inno Setup SHA-256 $got, pinned $env:INNO_SHA256" }
           $dir = Join-Path $env:RUNNER_TEMP "inno"
