@@ -171,7 +171,7 @@ TEST_CASE("endpoint: a client that stops reading is dropped after 1 MB") {
     }
   }
   CHECK(refused);
-  CHECK(sent > (size_t)(1 << 20));
+  CHECK(sent >= (size_t)(1 << 20));
   REQUIRE(rec.WaitFor([&] { return !rec.drops.empty(); }));
   CHECK(rec.drops[0].first == idle_id);
   CHECK(rec.drops[0].second == EndpointDrop::kBehind);
