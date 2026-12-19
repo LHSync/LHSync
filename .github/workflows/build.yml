@@ -323,7 +323,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $version = (Get-Content VERSION -TotalCount 1).Trim()
-          if ($env:TAG -ne "v$version") { throw "tag $env:TAG, VERSION $version: the release needs tag v$version" }
+          if ($env:TAG -ne "v$version") { throw "tag $env:TAG, VERSION ${version}: the release needs tag v$version" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "# LHSync $version" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Download the stage folder
