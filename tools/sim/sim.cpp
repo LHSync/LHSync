@@ -182,7 +182,11 @@ struct Simulator::Impl {
   double phi[6] = {};
   struct Move {
     double t;
-    Sim3 J;  // cumulative headset space move from this time on
+    Sim3 J;  // cumulative headset space move from this time on (from t + dur on)
+    double dur = 0;  // Drift: J0 moves evenly to J over [t, t + dur) by yaw and tm
+    Sim3 J0;
+    double yaw = 0;
+    V3 tm;
   };
   std::vector<Move> moves;
 
@@ -274,8 +278,18 @@ struct Simulator::Impl {
 
   Sim3 MoveAt(double t) const {
     Sim3 J;
-    for (const Move &m : moves)
-      if (m.t <= t) J = m.J;
+    for (const Move &m : moves) {
+      if (m.t > t) continue;
+      if (t >= m.t + m.dur) {
+        J = m.J;
+        continue;
+      }
+      double f = (t - m.t) / m.dur;
+      Sim3 step;
+      step.R = Ry(m.yaw * f / kDeg);
+      step.t = m.tm * f;
+      J = step * m.J0;
+    }
     return J;
   }
 
@@ -588,8 +602,10 @@ bool Simulator::Init(const Scenario &scenario, const std::string &rig_text, std:
     Sim3 step;
     step.R = Ry(e.yaw_deg / kDeg);
     step.t = e.t_m;
+    Sim3 J0 = J;
     J = step * J;
-    m.moves.push_back({e.kind == HostEventSpec::Break ? e.t_s + e.duration_s : e.t_s, J});
+    if (e.kind == HostEventSpec::Drift) m.moves.push_back({e.t_s, J, e.duration_s, J0, e.yaw_deg, e.t_m});
+    else m.moves.push_back({e.kind == HostEventSpec::Break ? e.t_s + e.duration_s : e.t_s, J});
   }
   return true;
 }

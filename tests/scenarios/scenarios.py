@@ -105,6 +105,12 @@ def scenarios():
     s["host_events"] = [{"kind": "recenter", "t_s": 120, "yaw_deg": 30, "t_m": [0.5, 0.0, 0.0]}]
     out.append(s)
 
+    s = base("drift_then_return", "Headset space drifts by 0.6 m, 0.7 m up and 0.8 m over 10 s from 120 s, then jumps "
+             "back at 140 s, head poses continuous.")
+    s["host_events"] = [{"kind": "drift", "t_s": 120, "duration_s": 10, "t_m": [0.6, 0.7, -0.8]},
+                        {"kind": "recenter", "t_s": 140, "t_m": [-0.6, -0.7, 0.8]}]
+    out.append(s)
+
     s = base("head_frozen_15s", "Head poses repeat the last pose from 120 s for 15 s; the head and the cameras move.")
     s["host_events"] = [{"kind": "freeze", "t_s": 120, "duration_s": 15}]
     out.append(s)
