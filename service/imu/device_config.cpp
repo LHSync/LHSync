@@ -19,7 +19,7 @@ bool UsableSerial(const std::string &s) {
 
 class DeviceConfigProvider : public ImuProvider {
  public:
-  explicit DeviceConfigProvider(std::string dir) : dir_(std::move(dir)) {}
+  explicit DeviceConfigProvider(std::string dir, bool flat = false) : dir_(std::move(dir)), flat_(flat) {}
 
   std::string SourceFor(const HostDevice &) override { return ""; }
   std::unique_ptr<ImuSource> Open(const std::string &) override { return nullptr; }
@@ -37,7 +37,9 @@ class DeviceConfigProvider : public ImuProvider {
 #endif
     if (dir.back() != '/' && dir.back() != '\\') dir += sep;
     std::string text;
-    if (!ReadFile(dir + "lighthouse" + sep + lower + sep + "config.json", text)) return false;
+    if (flat_ ? !ReadFile(dir + serial + ".json", text) && !ReadFile(dir + lower + ".json", text)
+              : !ReadFile(dir + "lighthouse" + sep + lower + sep + "config.json", text))
+      return false;
     ImuCalibration c;
     if (!ParseImuCalibration(text, &c)) return false;
     *out = c;
@@ -46,12 +48,17 @@ class DeviceConfigProvider : public ImuProvider {
 
  private:
   std::string dir_;
+  bool flat_;
 };
 
 }  // namespace
 
 std::unique_ptr<ImuProvider> MakeDeviceConfigProvider(const std::string &config_dir) {
   return std::make_unique<DeviceConfigProvider>(config_dir);
+}
+
+std::unique_ptr<ImuProvider> MakeDeviceFileProvider(const std::string &dir) {
+  return std::make_unique<DeviceConfigProvider>(dir, true);
 }
 
 }  // namespace lhsync

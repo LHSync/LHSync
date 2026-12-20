@@ -14,6 +14,7 @@
 
 #include "core/util/files.h"
 #include "core/util/json.h"
+#include "platform/driver_link.h"
 #include "platform/process.h"
 #include "platform/run.h"
 
@@ -135,7 +136,7 @@ std::string MonadoDesktopEntry(const std::string &app_dir) {
          "Comment=Lighthouse tracking for camera-tracked headsets under WiVRn and Monado\n"
          "Exec=" +
          DesktopQuote(Join(app_dir, kMonadoName)) +
-         "\n"
+         " --autostart\n"
          "Terminal=false\n"
          "NoDisplay=true\n"
          "X-GNOME-Autostart-enabled=true\n";
@@ -172,6 +173,8 @@ bool IsMonadoRuntimeManifest(const std::string &json_text, const std::string &pa
       const JVal *lib = r->get("library_path");
       if (name && name->t == JVal::Str && named(name->s)) return true;
       if (lib && lib->t == JVal::Str && named(fs::path(lib->s).filename().string())) return true;
+      const JVal *mnd = r->get("MND_libmonado_path");  // any runtime made of Monado, whatever its name
+      if (mnd && mnd->t == JVal::Str && !mnd->s.empty()) return true;
     }
   }
   return named(fs::path(path).filename().string());
@@ -313,12 +316,15 @@ bool PcInstall::SetMonado(bool on, std::string *error) {
     if (!CopyPayload(error)) return false;
     if (!WriteText(AutostartFile(), MonadoDesktopEntry(AppDir()), error)) return false;
     std::string exe = MonadoExe();
-    bool started = opt_.start ? opt_.start(exe) : platform::StartDetached(exe, {}, "", nullptr, error);
+    bool started = opt_.start ? opt_.start(exe) : platform::StartDetached(exe, {"--autostart"}, "", nullptr, error);
     if (!started && error && error->empty()) *error = "cannot start " + exe;
     return started;
   }
   std::error_code ec;
   fs::remove(AutostartFile(), ec);
+  platform::DriverLink link;  // (--autostart made it)
+  link.data_dir = opt_.data_dir, link.config_dir = opt_.config_dir;
+  link.Disable(nullptr);
   if (opt_.stop)
     opt_.stop(kMonadoName);
   else

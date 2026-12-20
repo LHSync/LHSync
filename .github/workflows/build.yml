@@ -229,6 +229,11 @@ jobs:
             echo "driver_lhsync.so exports more or less than HmdDriverFactory" >&2
             exit 1
           fi
+          syms=$(nm -D --defined-only build/linux/bin/driver_lighthouse.so | awk '{print $3}' | sort -u | tr '\n' ' ')
+          if [ "$syms" != "HmdDriverFactory " ]; then
+            echo "driver_lighthouse.so exports more or less than HmdDriverFactory: $syms" >&2
+            exit 1
+          fi
       - name: Shared libraries of driver_lhsync.so and lhsync
         shell: bash
         run: |

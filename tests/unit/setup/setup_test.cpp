@@ -239,7 +239,17 @@ TEST_CASE("no adb") {
   CHECK(env.Log().empty());
   r.Stop();
   CHECK(env.Log().empty());
+#ifdef _WIN32
   CHECK(FindAdb(env.root) == "");
+#else
+  // FindAdb searches PATH here: a folder without adb, whatever this PC has installed.
+  const char *path = std::getenv("PATH");
+  std::string saved = path ? path : "";
+  setenv("PATH", env.root.c_str(), 1);
+  std::string found = FindAdb(env.root);
+  setenv("PATH", saved.c_str(), 1);
+  CHECK(found == "");
+#endif
 }
 
 TEST_CASE("no device") {

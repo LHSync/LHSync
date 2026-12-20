@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <set>
@@ -12,7 +13,9 @@
 
 #include "core/util/files.h"
 #include "core/util/strings.h"
+#include "hosts/monado/receivers_file.h"
 #include "hosts/monado/lighthousedb.h"
+#include "hosts/monado/openhouse_receivers.h"
 #include "hosts/monado/openxr_session.h"
 #include "hosts/monado/runtime_manifest.h"
 #include "platform/clock.h"
@@ -43,6 +46,19 @@ const char *XrResultText(XrResult r) {
 
 }  // namespace
 
+// An xdev space of an Index controller is at its grip: the device's pose times this (Monado's vive_poses.c, the same in
+// every revision so far). Other lighthouse devices' spaces are the device's own.
+Rigid IndexGrip(const std::string &name) {
+  const bool right = name.find("Knuckles Right") != std::string::npos;
+  if (!right && name.find("Knuckles Left") == std::string::npos) return Rigid();
+  const double rad = 3.14159265358979323846 / 180, side = right ? -1 : 1;
+  auto about = [rad](double deg, double x, double y, double z) {
+    const double h = deg * rad / 2, s = std::sin(h);
+    return Quat{std::cos(h), x * s, y * s, z * s};
+  };
+  return Rigid{about(0.303 * side, 0, 0, 1) * about(-2.071 * side, 0, 1, 0) * about(15.392, 1, 0, 0), V3{0, -0.015, 0.13}};
+}
+
 Rigid FromMnd(const mnd_pose_t &p) {
   return Rigid{Quat{p.orientation.w, p.orientation.x, p.orientation.y, p.orientation.z},
                V3{p.position.x, p.position.y, p.position.z}};
@@ -64,7 +80,8 @@ mnd_pose_t ToMnd(const Rigid &r) {
 // ---------------------------------------------------------------------------------------------------- Core
 
 struct MonadoHost::Core {
-  explicit Core(MonadoHostOptions o) : opt(std::move(o)), db(opt.lighthousedb_path) {}
+  explicit Core(MonadoHostOptions o)
+      : opt(std::move(o)), db(opt.lighthousedb_path), openhouse(opt.openhouse_port) {}
 
   MonadoHostOptions opt;
 
@@ -72,7 +89,7 @@ struct MonadoHost::Core {
   std::mutex life_m;
   std::thread thread;
   bool opened = false;
-  std::atomic<bool> quit{false}, blocking{false};
+  std::atomic<bool> quit{false}, blocking{false}, connected{false};
 
   // Events. closed: Close returned; no event is emitted after it.
   std::mutex events_m;
@@ -83,12 +100,17 @@ struct MonadoHost::Core {
   std::unique_ptr<OpenXrSession> session;
   double next_connect = 0, next_devices = 0, next_offsets = 0;
   bool said_no_runtime = false;
+  bool away = false;        // the headset is gone and the runtime is not
+  double moved_at = 0;      // the headset's pose last changed
+  Rigid head_at;
+  bool have_head = false;
   std::string streamer;  // StreamerId at the last connection
   struct Dev {
     XrDevice xr;
     uint32_t origin = UINT32_MAX;
     bool hmd = false, lighthouse = false;
     int id = 0;  // HostDevice::id of a lighthouse device
+    Rigid device_from_space;  // turns what its space gives into the device's own pose
   };
   std::vector<Dev> devs;
   std::map<std::string, int> id_of;  // serial -> HostDevice::id; kept for the process
@@ -125,6 +147,7 @@ struct MonadoHost::Core {
   // Stations (callers' thread).
   std::mutex db_m;
   LighthouseDbFile db;
+  OpenhouseReceivers openhouse;
 
   double Now() const { return opt.clock ? opt.clock() : platform::MonotonicSeconds(); }
 
@@ -185,6 +208,15 @@ struct MonadoHost::Core {
       session_running = running;
     }
     if (running) Poll(now);
+    if (streamer == "wivrn" && now - moved_at > (away ? kLookS : kStillS)) {
+      if (!away) Emit("monado.headset_away");
+      away = true;
+      devs.clear();  // (their spaces go with the session)
+      session->Close();
+      next_connect = now + kAwayS;
+      std::lock_guard<std::mutex> g(m);
+      session_running = false;
+    }
   }
 
   void Connect(double now) {
@@ -222,26 +254,31 @@ struct MonadoHost::Core {
       return;
     }
     if (XR_FAILED(r)) {
+      if (away) Lose(now, true);  // (the runtime has gone too)
+      connected.store(false);
       NoRuntime(step + " " + XrResultText(r) + " (" + std::to_string((int)r) + ")");
       return;
     }
     bool ok;
     {
       std::lock_guard<std::mutex> g(mnd_m);
-      ok = mnd_connected = mnd->Connect();
+      ok = mnd_connected = (away && mnd_connected) || mnd->Connect();
     }
     if (!ok) {
-      session->Close();
+      Lose(now, true);
       NoRuntime("libmonado cannot connect to the runtime service");
       return;
     }
     said_no_runtime = false;
+    connected.store(true);
     streamer = Streamer();
+    moved_at = now;
+    have_head = false;
     next_devices = now;
     next_offsets = now;
     rate_since = now;
     rate_count = 0;
-    Emit("monado.connected", {FStr("runtime", session->runtime_name()), FStr("streamer", streamer)});
+    if (!away) Emit("monado.connected", {FStr("runtime", session->runtime_name()), FStr("streamer", streamer)});
     ReadDevices();
     ReadOffsets();
   }
@@ -258,6 +295,8 @@ struct MonadoHost::Core {
 
   // Closes the session and libmonado's root; offsets written are restored first.
   void Lose(double now, bool retry) {
+    connected.store(false);
+    away = false;
     {
       std::lock_guard<std::mutex> g(mnd_m);
       RestoreLocked("session_end");
@@ -338,6 +377,7 @@ struct MonadoHost::Core {
         auto it = id_of.find(x.serial);
         if (it == id_of.end()) it = id_of.emplace(x.serial, next_id++).first;
         d.id = it->second;
+        d.device_from_space = Inverse(IndexGrip(x.name));
       }
       next.push_back(d);
     }
@@ -352,8 +392,12 @@ struct MonadoHost::Core {
       h.streamer = streamer;
     }
     std::vector<HostDevice> hd;
+    // The driver's own first: they're of this session.
+    std::map<std::string, std::string> receivers = ReadReceiversFile(opt.driver_receivers);
+    if (!lh.empty())
+      for (auto &kv : openhouse.Get()) receivers.insert(kv);
     for (const Dev &d : next)
-      if (d.lighthouse && !d.hmd) hd.push_back(HostDevice{d.id, d.xr.serial, ""});
+      if (d.lighthouse && !d.hmd) hd.push_back(HostDevice{d.id, d.xr.serial, receivers[d.xr.serial]});
     std::sort(hd.begin(), hd.end(), [](const HostDevice &a, const HostDevice &b) { return a.id < b.id; });
 
     std::vector<std::string> new_devices;
@@ -402,22 +446,63 @@ struct MonadoHost::Core {
     }
   }
 
+  static bool Same(const Rigid &a, const Rigid &b) {
+    return norm(a.p - b.p) < 1e-6 && fabs(a.q.w - b.q.w) + fabs(a.q.x - b.q.x) + fabs(a.q.y - b.q.y) + fabs(a.q.z - b.q.z) < 1e-6;
+  }
+
   void Poll(double now) {
+    // A playspace mover (WayVR) moves the stage, and its poses with it, from one moment to the next, up to every frame.
+    // The offsets have to be those the poses were located with: read before and after, and again if they changed.
+    struct At {
+      const Dev *d;
+      Rigid loc;
+    };
+    std::vector<At> at;
     Rigid st;
     std::map<uint32_t, Rigid> offsets;
-    {
-      std::lock_guard<std::mutex> g(m);
-      st = stage;
-      offsets = cur;
-    }
-    XrTime t = session->TimeAt(now);
-    uint64_t n = 0;
-    {
-      std::lock_guard<std::mutex> g(sink_m);
+    ReadOffsets();
+    for (int tries = 0;; tries++) {
+      {
+        std::lock_guard<std::mutex> g(m);
+        st = stage;
+        offsets = cur;
+      }
+      at.clear();
+      XrTime t = session->TimeAt(now);
       for (const Dev &d : devs) {
         if (!d.hmd && !d.lighthouse) continue;
         Rigid loc;
-        if (!session->Locate(d.xr.space, t, &loc)) continue;
+        if (session->Locate(d.xr.space, t, &loc)) at.push_back(At{&d, loc});
+      }
+      ReadOffsets();
+      bool same;
+      {
+        std::lock_guard<std::mutex> g(m);
+        same = Same(st, stage) && offsets.size() == cur.size();
+        for (auto &kv : offsets) {
+          auto it = cur.find(kv.first);
+          same = same && it != cur.end() && Same(kv.second, it->second);
+        }
+      }
+      if (same) break;
+      if (tries == 3) return;  // (the next poll is a few ms away)
+    }
+    uint64_t n = 0;
+    {
+      std::lock_guard<std::mutex> g(sink_m);
+      for (const At &a : at) {
+        const Dev &d = *a.d;
+        const Rigid &loc = a.loc;
+        if (d.hmd && (!have_head || norm(loc.p - head_at.p) > 1e-6 || norm(V3{loc.q.x - head_at.q.x, loc.q.y - head_at.q.y, loc.q.z - head_at.q.z}) > 1e-6)) {
+          if (have_head) {
+            moved_at = now;
+            if (away) Emit("monado.headset_back");
+            away = false;
+          }
+          have_head = true;
+          head_at = loc;
+        }
+        if (d.hmd && away) continue;  // (where it was when it left)
         Rigid global = st * loc;
         n++;
         if (!sink) continue;
@@ -426,6 +511,7 @@ struct MonadoHost::Core {
         } else {
           auto it = offsets.find(d.origin);
           Rigid raw = it == offsets.end() ? global : Inverse(it->second) * global;
+          raw = raw * d.device_from_space;
           sink->OnDevicePose(d.id, now, raw.p, raw.q);
         }
       }
@@ -562,8 +648,14 @@ MonadoHostOptions DefaultMonadoHostOptions(EventSink *events) {
     return t;
   };
   o.lighthousedb_path = DefaultLighthouseDbPath();
+  o.openhouse_port = DefaultOpenhousePort();
+  if (const char *run = getenv("XDG_RUNTIME_DIR"); run && *run) o.driver_receivers = std::string(run) + "/lhsync-receivers.json";
   std::string dir = platform::ExecutableDir();
-  o.app_path = dir.empty() ? std::string() : dir + "/lhsync";
+  // Installed, the app is in the driver folder lhsync next to this program; in a build folder it is next to it itself.
+  if (!dir.empty()) {
+    o.app_path = dir + "/lhsync/bin/linux64/lhsync";
+    if (!FileExists(o.app_path)) o.app_path = dir + "/lhsync";
+  }
   o.has_display = [] {
     const char *x = getenv("DISPLAY");
     const char *w = getenv("WAYLAND_DISPLAY");
@@ -609,6 +701,8 @@ void MonadoHost::Close() {
 
 bool MonadoHost::blocked() const { return core_->blocking.load(); }
 
+bool MonadoHost::connected() const { return core_->connected.load(); }
+
 void MonadoHost::Step(double now) { core_->Step(now); }
 
 HmdInfo MonadoHost::Hmd() {
@@ -646,16 +740,20 @@ void MonadoHost::Stop() {
 
 bool MonadoHost::Stations(StationSnapshot &out) {
   std::vector<StationPose> list;
+  uint64_t epoch = 0;
+  bool level = false;
   {
     std::lock_guard<std::mutex> g(core_->db_m);
     if (!core_->db.Read(core_->Now(), &list)) return false;
+    level = core_->db.level();
   }
   out = StationSnapshot();
   out.stations = std::move(list);
   out.origin = StationOrigin::Runtime;
   out.held = false;
   out.settled = true;
-  out.epoch = 0;
+  out.epoch = epoch;
+  out.level = level;
   out.room.clear();
   return true;
 }
@@ -689,6 +787,7 @@ HostStats MonadoHost::Stats() {
 
 void MonadoHost::StartApp() {
   Core &c = *core_;
+  if (!c.opt.start_app) return;
   if (!c.opt.has_display || !c.opt.has_display()) {
     c.Emit("monado.app_start", {FStr("result", "no_display")});
     return;
@@ -698,7 +797,8 @@ void MonadoHost::StartApp() {
     return;
   }
   std::string err;
-  if (!platform::StartDetached(c.opt.app_path, {}, "", nullptr, &err))
+  // The window ends with this process; one that was already open stays.
+  if (!platform::StartDetached(c.opt.app_path, {"--server", std::to_string((long long)platform::CurrentPid())}, "", nullptr, &err))
     c.Emit("monado.app_start", {FStr("result", "failed"), FStr("error", err)});
 }
 

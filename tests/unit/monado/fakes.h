@@ -1,5 +1,6 @@
 // Fakes of the OpenXR runtime and libmonado for the Monado host tests.
 #pragma once
+#include <functional>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -56,6 +57,7 @@ struct FakeRuntime {
   uint64_t generation = 1;
   int lists_created = 0;
   XrTime last_locate_time = 0;
+  std::function<void()> before_locate;  // called by every LocateSpace, with m held
   int64_t xr_time_offset_ns = 5000;  // XrTime = CLOCK_MONOTONIC ns + this
 
   // libmonado.
@@ -154,6 +156,7 @@ class FakeXrApi : public monado::XrApi {
   XrResult DestroySpace(XrSpace) override { return XR_SUCCESS; }
   XrResult LocateSpace(XrSpace space, XrSpace base, XrTime t, XrSpaceLocation *l) override {
     std::lock_guard<std::mutex> g(rt_->m);
+    if (rt_->before_locate) rt_->before_locate();
     rt_->last_locate_time = t;
     l->locationFlags = 0;
     if (base != kStageSpace) return XR_ERROR_HANDLE_INVALID;

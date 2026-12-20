@@ -4,6 +4,7 @@
 #include <cmath>
 #include <thread>
 
+#include "core/util/files.h"
 #include "platform/clock.h"
 #include "tests/unit/monado/fakes.h"
 #include "tests/unit/monado/test_files.h"
@@ -163,6 +164,101 @@ TEST_CASE("monado host: pose arithmetic") {
   Rigid xr = FromMnd(ToMnd(Rigid{x.q, x.t}));
   CheckPose(poses[1].p, poses[1].q, Inverse(xr) * (stage * dev_loc));
   h.Stop();
+}
+
+// For the accelerometers: which dongle and slot a device is on, and its own pose rather than its grip's.
+TEST_CASE("monado host: a playspace mover drags and resets the stage") {
+  auto rt = StandardRuntime();
+  const Rigid head{AxisAngle({1, 0, 0}, 10), {0.3, 1.6, -0.4}}, dev{AxisAngle({0, 0, 1}, 45), {-0.5, 1.0, 0.7}};
+  const Rigid lh = FromMnd(ToMnd(Rigid{AxisAngle({0, 1, 0}, -20), {1.0, 0.5, -2.0}}));
+  rt->origins[1].offset = lh;
+  rt->xdevs[2].tracked = false;
+  // Nobody moves: what the runtime says of them changes with the stage alone. (m held)
+  auto move = [&](const Rigid &to) {
+    rt->stage = FromMnd(ToMnd(to));
+    rt->xdevs[0].pose = Inverse(rt->stage) * head;
+    rt->xdevs[1].pose = Inverse(rt->stage) * dev;
+  };
+  move(Rigid());
+  MonadoHost h(FakeOptions(rt, nullptr));
+  PoseLog log;
+  std::string err;
+  REQUIRE(h.Start(&log, &err));
+  Connect(h, 100);
+  auto still = [&] {
+    auto poses = log.poses();
+    for (const auto &p : poses) CheckPose(p.p, p.q, p.device == -1 ? head : Inverse(lh) * dev);
+    log.Clear();
+    return poses.size();
+  };
+  CHECK(still() == 2);
+  double t = 100.004;
+  // A move between every two polls, then a reset.
+  for (int i = 1; i <= 50; i++) {
+    {
+      std::lock_guard<std::mutex> g(rt->m);
+      move(i < 50 ? Rigid{AxisAngle({0, 1, 0}, i * 2), {0.02 * i, -0.01 * i, 0.03 * i}} : Rigid());
+    }
+    h.Step(t += 0.004);
+    CHECK(still() == 2);
+  }
+  // One in the middle of a poll: before the second device is located.
+  int calls = 0;
+  {
+    std::lock_guard<std::mutex> g(rt->m);
+    rt->before_locate = [&] {
+      if (++calls == 2) move(Rigid{AxisAngle({0, 1, 0}, 30), {0.35, 0, 0}});
+    };
+  }
+  h.Step(t += 0.004);
+  CHECK(still() == 2);
+  CHECK(calls > 3);
+  // One that never holds still: no poses rather than wrong ones.
+  {
+    std::lock_guard<std::mutex> g(rt->m);
+    rt->before_locate = [&] { move(Rigid{Quat{1, 0, 0, 0}, {0.01 * ++calls, 0, 0}}); };
+  }
+  h.Step(t += 0.004);
+  CHECK(still() == 0);
+  {
+    std::lock_guard<std::mutex> g(rt->m);
+    rt->before_locate = nullptr;
+  }
+  h.Step(t += 0.004);
+  CHECK(still() == 2);
+  h.Stop();
+}
+
+TEST_CASE("monado host: an Index controller on a Doorman dongle") {
+  TempDir dir;
+  const std::string file = dir.path() + "/devices.json";
+  REQUIRE(WriteFileAtomic(file, "{\"LHR-00000001\": \"OHDG-AB12/3\", \"LHR-00000009\": \"OHDG-AB12/4\", \"x\": 1}"));
+  const Rigid device{AxisAngle({1, 2, 3}, 40), {0.5, 1.2, -0.3}};
+  for (const char *side : {"Left", "Right"}) {
+    auto rt = StandardRuntime();
+    const std::string name = std::string("Valve Knuckles ") + side;
+    rt->mnd_devices[1].name = rt->xdevs[1].name = name;
+    // As Monado has it: 15.392 deg about x, and slightly about y and z, mirrored.
+    const double m = side[0] == 'R' ? -1 : 1;
+    const Rigid grip{AxisAngle({0, 0, 1}, 0.303 * m) * AxisAngle({0, 1, 0}, -2.071 * m) * AxisAngle({1, 0, 0}, 15.392), {0, -0.015, 0.13}};
+    rt->xdevs[1].pose = device * grip;
+    rt->xdevs[2].pose = device;
+    EventLog ev;
+    PoseLog log;
+    auto o = FakeOptions(rt, &ev);
+    o.driver_receivers = file;
+    MonadoHost h(o);
+    REQUIRE(h.Start(&log, nullptr));
+    Connect(h, 100);
+    auto devs = h.Devices();
+    REQUIRE(devs.size() == 2);
+    CHECK(devs[0].receiver == "OHDG-AB12/3");
+    CHECK(devs[1].receiver.empty());
+    int seen = 0;
+    for (const auto &p : log.poses())
+      if (p.device >= 0) CheckPose(p.p, p.q, device), seen++;
+    CHECK(seen == 2);
+  }
 }
 
 TEST_CASE("monado host: Apply") {
@@ -487,4 +583,91 @@ TEST_CASE("monado host: Stats") {
   for (auto &n : s.numbers)
     if (n.first == "origins") origins = n.second == 1;
   CHECK(origins);
+}
+
+TEST_CASE("monado host: WiVRn's headset leaves and comes back") {
+  auto rt = StandardRuntime();
+  EventLog ev;
+  PoseLog poses;
+  MonadoHost h(FakeOptions(rt, &ev));
+  REQUIRE(h.Start(&poses, nullptr));
+  Connect(h, 10);
+  h.Apply(X(Quat(), {1, 0, 0}), false);
+  auto move = [&](double x) {
+    std::lock_guard<std::mutex> g(rt->m);
+    rt->xdevs[0].pose.p.x = x;
+  };
+  auto sessions = [&] {
+    std::lock_guard<std::mutex> g(rt->m);
+    return rt->sessions;
+  };
+  double t = 10.1;
+  for (; t < 40; t += 0.1) move(t * 0.001), h.Step(t);
+  CHECK(ev.Count("monado.headset_away") == 0);
+  // It stays where it is: WiVRn waits for it as long as there are sessions.
+  for (; t < 60; t += 0.1) h.Step(t);
+  CHECK(ev.Count("monado.headset_away") == 1);
+  CHECK(h.connected());
+  int without = 0, all = 0;
+  poses.Clear();
+  for (; t < 90; t += 0.1) {
+    {
+      std::lock_guard<std::mutex> g(rt->m);
+      if (!rt->sessions && rt->states.empty()) rt->states.push_back(XR_SESSION_STATE_READY);
+    }
+    h.Step(t);
+    all++, without += sessions() == 0;
+  }
+  CHECK(without > all / 2);
+  CHECK(ev.Count("monado.headset_away") == 1);
+  CHECK(ev.Count("monado.connected") == 1);
+  for (const PoseLog::Pose &p : poses.poses()) CHECK(p.device != -1);
+  CHECK(std::fabs(OriginOffset(rt, 1).p.x - 1) < 1e-6);  // the alignment stays
+  // Back.
+  for (; t < 100; t += 0.1) {
+    move(t * 0.001);
+    {
+      std::lock_guard<std::mutex> g(rt->m);
+      if (!rt->sessions && rt->states.empty()) rt->states.push_back(XR_SESSION_STATE_READY);
+    }
+    h.Step(t);
+  }
+  CHECK(ev.Count("monado.headset_back") == 1);
+  CHECK(sessions() == 1);
+  CHECK(h.Hmd().present);
+  // Away again, and WiVRn ends.
+  for (; t < 120; t += 0.1) h.Step(t);
+  CHECK(ev.Count("monado.headset_away") == 2);
+  {
+    std::lock_guard<std::mutex> g(rt->m);
+    rt->create_result = XR_ERROR_RUNTIME_UNAVAILABLE;
+  }
+  for (; t < 130; t += 0.1) h.Step(t);
+  CHECK_FALSE(h.connected());
+  CHECK(h.Devices().empty());
+}
+
+TEST_CASE("monado host: only WiVRn's still headset counts as away") {
+  auto rt = StandardRuntime();
+  EventLog ev;
+  MonadoHostOptions o = FakeOptions(rt, &ev);
+  o.runtime_texts = [] { return std::vector<std::string>{"Another runtime"}; };
+  MonadoHost h(std::move(o));
+  Connect(h, 10);
+  for (double t = 10.1; t < 60; t += 0.1) h.Step(t);
+  CHECK(ev.Count("monado.headset_away") == 0);
+}
+
+TEST_CASE("monado host: the receivers the driver link notes") {
+  TempDir dir;
+  std::string file = dir.path() + "/r.json";
+  REQUIRE(WriteFileAtomic(file, "{\"LHR-00000001\": \"OHDG-1/0\"}\n"));
+  MonadoHostOptions o = FakeOptions(StandardRuntime(), nullptr);
+  o.driver_receivers = file;
+  MonadoHost h(std::move(o));
+  Connect(h, 10);
+  std::vector<HostDevice> d = h.Devices();
+  REQUIRE(d.size() == 2);
+  CHECK(d[0].receiver == "OHDG-1/0");
+  CHECK(d[1].receiver.empty());
 }

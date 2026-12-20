@@ -224,6 +224,7 @@ bool FakeHost::Stations(StationSnapshot &out) {
   if (!step || !step->present) return false;
   out = StationSnapshot();
   out.stations = step->stations;
+  out.level = step->level;
   out.origin = StationOrigin::Runtime;
   return true;
 }

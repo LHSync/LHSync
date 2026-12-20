@@ -153,3 +153,14 @@ TEST_CASE("lighthousedb: the file is read again when it changes") {
   REQUIRE(std::remove(path.c_str()) == 0);
   CHECK(!f.Read(14, &st));  // removed
 }
+
+TEST_CASE("lighthousedb: level once the room's tilt is measured") {
+  std::vector<StationPose> st;
+  bool level = false;
+  std::string text = Text("lighthousedb_tie.json");
+  REQUIRE(ParseLighthouseDb(text, &st, nullptr, &level));
+  CHECK(level);
+  for (size_t at = 0; (at = text.find("\"tilt\"", at)) != std::string::npos;) text.replace(at, 6, "\"tlit\"");
+  REQUIRE(ParseLighthouseDb(text, &st, nullptr, &level));
+  CHECK_FALSE(level);
+}
