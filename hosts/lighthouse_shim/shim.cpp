@@ -1,6 +1,7 @@
 // driver_lighthouse.so in LHSync's copy of SteamVR's folder (platform/driver_link.h). Monado and WiVRn load it
 // as the base station driver. It loads the real one next to it, Valve's or openhouse, and hands everything through. On
 // the way it starts LHSync for the session, and notes which receiver each device is on (Monado doesn't give that on).
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -202,12 +204,30 @@ class Provider : public vr::IServerTrackedDeviceProvider {
   Context context_;
 };
 
+// Links here to what came next to the real driver since lhsync-monado last made this folder. openhouse's installer
+// puts Valve's driver there as driver_lighthouse.so.stock, and openhouse looks for it next to the file it was loaded
+// as; without the link it would take this one for Valve's.
+void AddMissingLinks(const std::string &here, const std::string &there) {
+  DIR *d = opendir(there.c_str());
+  if (!d) return;
+  while (const dirent *e = readdir(d)) {
+    const std::string name = e->d_name;
+    if (name == "." || name == ".." || name == "driver_lighthouse.so") continue;
+    struct stat st;
+    const std::string mine = here + "/" + name;
+    if (lstat(mine.c_str(), &st) && errno == ENOENT && symlink((there + "/" + name).c_str(), mine.c_str()) == 0)
+      Say("linked", mine.c_str());
+  }
+  closedir(d);
+}
+
 using Factory = void *(*)(const char *, int *);
 Factory Real() {
   static const Factory f = []() -> Factory {
     // (by its own path: it looks for its files next to it)
     const std::string self = Self(), real = RealPath(Dir(self) + "/driver_lighthouse.real.so");
     if (real.empty() || real == RealPath(self)) return Say("the base station driver isn't there", Dir(self).c_str()), nullptr;
+    AddMissingLinks(Dir(self), Dir(real));
     void *lib = dlopen(real.c_str(), RTLD_LAZY);
     if (!lib) return Say("can't load the base station driver", dlerror()), nullptr;
     return (Factory)dlsym(lib, "HmdDriverFactory");
