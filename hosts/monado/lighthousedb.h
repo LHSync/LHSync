@@ -11,7 +11,8 @@ namespace lhsync {
 namespace monado {
 
 // false: the text is not JSON (*error).
-bool ParseLighthouseDb(const std::string &text, std::vector<StationPose> *out, std::string *error = nullptr);
+bool ParseLighthouseDb(const std::string &text, std::vector<StationPose> *out, std::string *error = nullptr,
+                       bool *level = nullptr);  // level: its room has the tilt Valve's driver measured
 
 // SteamVR's config folder (platform::SteamVrConfigDir) + "/lighthouse/lighthousedb.json"; without that folder
 // $HOME/.local/share/Steam/config/lighthouse/lighthousedb.json.
@@ -29,6 +30,7 @@ class LighthouseDbFile {
   bool Read(double now, std::vector<StationPose> *stations);
 
   const std::string &path() const { return path_; }
+  bool level() const { return level_; }
   int parses() const { return parses_; }  // reads that parsed
   int failures() const { return failures_; }
 
@@ -39,6 +41,7 @@ class LighthouseDbFile {
   int64_t mtime_ns_ = 0;
   int64_t size_ = -1;
   std::vector<StationPose> stations_;
+  bool level_ = false;
   int parses_ = 0, failures_ = 0;
 };
 

@@ -211,7 +211,7 @@ TEST_CASE("pc_install: the autostart toggle") {
         "Type=Application\n"
         "Name=LHSync for Monado\n"
         "Comment=Lighthouse tracking for camera-tracked headsets under WiVRn and Monado\n"
-        "Exec=\"" + (app / "lhsync-monado").string() + "\"\n"
+        "Exec=\"" + (app / "lhsync-monado").string() + "\" --autostart\n"
         "Terminal=false\n"
         "NoDisplay=true\n"
         "X-GNOME-Autostart-enabled=true\n");
@@ -225,8 +225,11 @@ TEST_CASE("pc_install: the autostart toggle") {
   REQUIRE(pc.UninstallDriver(&error));
   CHECK(fs::is_regular_file(app / "lhsync-monado"));
 
+  fs::path variable = sb.config / "environment.d" / "60-lhsync.conf";  // (as --autostart makes it)
+  Write(variable, "STEAMVR_PATH=x\n");
   REQUIRE_MESSAGE(pc.SetMonado(false, &error), error);
   CHECK_FALSE(fs::exists(autostart));
+  CHECK_FALSE(fs::exists(variable));
   REQUIRE(sb.stopped.size() == 1);
   CHECK(sb.stopped[0] == "lhsync-monado");
   CHECK_FALSE(pc.Read().monado_enabled);
@@ -236,6 +239,8 @@ TEST_CASE("pc_install: OpenXR runtime manifests") {
   CHECK(IsMonadoRuntimeManifest("{\"runtime\":{\"name\":\"Monado\",\"library_path\":\"x.so\"}}", "a.json"));
   CHECK(IsMonadoRuntimeManifest("{\"runtime\":{\"library_path\":\"/usr/lib/libopenxr_monado.so\"}}", "a.json"));
   CHECK(IsMonadoRuntimeManifest("{}", "/usr/share/openxr/1/openxr_wivrn.json"));
+  CHECK(IsMonadoRuntimeManifest(
+      "{\"runtime\":{\"name\":\"Another runtime\",\"library_path\":\"x.so\",\"MND_libmonado_path\":\"libmonado.so\"}}", "a.json"));
   CHECK_FALSE(IsMonadoRuntimeManifest("{\"runtime\":{\"name\":\"SteamVR\",\"library_path\":\"vrclient.so\"}}",
                                       "/etc/xdg/openxr/1/active_runtime.json"));
   CHECK(VrPathsListsDriver("{\"external_drivers\":[\"/a/b/\"]}", "/a/b"));

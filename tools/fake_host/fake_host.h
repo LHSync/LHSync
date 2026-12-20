@@ -35,6 +35,7 @@ struct StationStep {
   double t = 0;
   bool present = true;
   std::vector<StationPose> stations;
+  bool level = false;
 };
 
 struct Script {

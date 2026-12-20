@@ -56,7 +56,8 @@ std::string SerialOf(double n) { return Fmt("LHB-%08X", (unsigned)(uint32_t)(int
 
 }  // namespace
 
-bool ParseLighthouseDb(const std::string &text, std::vector<StationPose> *out, std::string *error) {
+bool ParseLighthouseDb(const std::string &text, std::vector<StationPose> *out, std::string *error, bool *level) {
+  if (level) *level = false;
   JVal db;
   if (!JParse(text, db)) {
     if (error) *error = "not JSON";
@@ -85,8 +86,8 @@ bool ParseLighthouseDb(const std::string &text, std::vector<StationPose> *out, s
   }
   double pitch = 0, roll = 0;
   if (const JVal *t = best->get("tilt")) {
-    Number(t->get("pitch"), &pitch);
-    Number(t->get("roll"), &roll);
+    const bool both = Number(t->get("pitch"), &pitch) & Number(t->get("roll"), &roll);
+    if (level) *level = both;
   }
   M3 tilt = Rx(-pitch) * Rz(-roll);
 
@@ -163,7 +164,7 @@ bool LighthouseDbFile::Read(double now, std::vector<StationPose> *stations) {
         size_ = (int64_t)sb.st_size;
         std::string text;
         std::vector<StationPose> list;
-        if (ReadFile(path_, text) && ParseLighthouseDb(text, &list)) {
+        if (ReadFile(path_, text) && ParseLighthouseDb(text, &list, nullptr, &level_)) {
           stations_ = std::move(list);
           parses_++;
         } else {

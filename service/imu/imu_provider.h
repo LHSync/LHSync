@@ -30,4 +30,7 @@ std::unique_ptr<ImuProvider> MakeValveReceiverProvider();
 // platform::SteamVrConfigDir()).
 std::unique_ptr<ImuProvider> MakeDeviceConfigProvider(const std::string &config_dir = "");
 
+// Calibration from the files <serial>.json in dir (openhouse's preinit folder).
+std::unique_ptr<ImuProvider> MakeDeviceFileProvider(const std::string &dir);
+
 }  // namespace lhsync

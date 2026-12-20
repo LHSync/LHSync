@@ -301,6 +301,19 @@ TEST_CASE("device_config: calibration from lighthouse/<serial>/config.json") {
   HostDevice d{1, "LHR-00000001", "LHR-00000005"};
   CHECK(p->SourceFor(d) == "");
   CHECK(p->Open("LHR-00000005") == nullptr);
+
+  // openhouse's: <serial>.json in one folder.
+  auto flat = MakeDeviceFileProvider((dir / "preinit").string());
+  CHECK_FALSE(flat->Calibration("LHR-00000001", "", &c));
+  std::filesystem::create_directories(dir / "preinit");
+  {
+    std::ofstream f(dir / "preinit" / "LHR-00000001.json", std::ios::binary);
+    f << config;
+  }
+  c = ImuCalibration();
+  REQUIRE(flat->Calibration("LHR-00000001", "", &c));
+  CHECK(c.bias.y == want.bias.y);
+  CHECK_FALSE(flat->Calibration("../preinit/LHR-00000001", "", &c));
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
 }

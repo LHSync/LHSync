@@ -471,6 +471,7 @@ class AppImageDir(unittest.TestCase):
         self.build = os.path.join(t, "build")
         write(os.path.join(self.build, "bin", "lhsync"), b"\x7fELF app")
         write(os.path.join(self.build, "bin", "lhsync-monado"), b"\x7fELF monado")
+        write(os.path.join(self.build, "bin", "driver_lighthouse.so"), b"\x7fELF link")
         write(os.path.join(self.build, "hosts", "steamvr", "driver_lhsync.so"), b"\x7fELF driver")
         self.parts = os.path.join(t, "parts")
         for out in package.headset_outputs():
@@ -500,6 +501,7 @@ class AppImageDir(unittest.TestCase):
                     "usr/lib/SDL2-LICENSE.txt", "usr/share/lhsync/lhsync/driver.vrdrivermanifest",
                     "usr/share/lhsync/lhsync/bin/linux64/driver_lhsync.so",
                     "usr/share/lhsync/lhsync/bin/linux64/lhsync", "usr/share/lhsync/lhsync-monado",
+                    "usr/share/lhsync/driver_lighthouse.so",
                     "usr/share/lhsync/fonts/LiberationSans-Regular.ttf",
                     "usr/share/lhsync/fonts/LiberationSans-Bold.ttf", "usr/share/lhsync/fonts/LICENSE"):
             self.assertIn(rel, files)

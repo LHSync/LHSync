@@ -28,6 +28,7 @@ struct StationSnapshot {
   bool held = false;    // the lighthouse driver keeps this room fixed
   bool settled = true;  // false: the stations are still being placed
   uint64_t epoch = 0;   // changes when stations moved
+  bool level = false;   // the source measured which way is down (Valve's driver does)
   std::string room;     // room id; "" when the source has none
 };
 

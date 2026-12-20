@@ -24,7 +24,7 @@ AppDir of LHSync-x86_64.AppImage:
   AppRun, lhsync.desktop, lhsync.svg, usr/bin/lhsync
   usr/lib/libSDL2-2.0.so.0, usr/lib/SDL2-LICENSE.txt
   usr/share/lhsync/        payload: lhsync/ (driver folder, bin/linux64/driver_lhsync.so, bin/linux64/lhsync),
-                           lhsync-monado, headset-parts/, fonts/ (Liberation Sans Regular and Bold, LICENSE),
+                           lhsync-monado, driver_lighthouse.so, headset-parts/, fonts/ (Liberation Sans Regular and Bold, LICENSE),
                            LICENSE, THIRD_PARTY_NOTICES.md
 
 Timestamps in archives and on laid-out files: the environment variable SOURCE_DATE_EPOCH (seconds since 1970-01-01
@@ -79,6 +79,7 @@ BINARY_SOURCES = {
     "lhsync": APP_SOURCES,
     "driver_lhsync.so": HOST_SOURCES + ("hosts/steamvr/",),
     "lhsync-monado": HOST_SOURCES + ("hosts/monado/",),
+    "driver_lighthouse.so": BUILD_SOURCES + ("hosts/lighthouse_shim/",),
 }
 MANIFEST_RE = re.compile(r"^headsets/[^/]+/headset\.json$")  # a source of every binary
 NOT_SOURCE_RE = re.compile(r"^headsets/[^/]+/device/|(^|/)tests/|\.md$")
@@ -697,7 +698,7 @@ def appimage_fixed_entries():
     entries = ["AppRun", "lhsync.desktop", "lhsync.svg", "usr/bin/lhsync", "usr/lib/" + SDL2_SONAME,
                "usr/lib/" + SDL2_LICENSE, "usr/share/lhsync/lhsync/driver.vrdrivermanifest",
                "usr/share/lhsync/lhsync/bin/linux64/driver_lhsync.so", "usr/share/lhsync/lhsync/bin/linux64/lhsync",
-               "usr/share/lhsync/lhsync-monado"]
+               "usr/share/lhsync/lhsync-monado", "usr/share/lhsync/driver_lighthouse.so"]
     entries += ["usr/share/lhsync/fonts/" + n for n in FONT_NAMES]
     entries += ["usr/share/lhsync/" + f for f in ROOT_FILES]
     return sorted(entries)
@@ -709,7 +710,7 @@ def cmd_appimage_dir(a):
     build_dir = os.path.abspath(a.build_dir)
     errors = []
     binaries = {}
-    for name in ("lhsync", "driver_lhsync.so", "lhsync-monado"):
+    for name in ("lhsync", "driver_lhsync.so", "lhsync-monado", "driver_lighthouse.so"):
         path = find_binary(build_dir, name)
         if path is None:
             errors.append("%s: not found under %s" % (name, build_dir))
@@ -778,6 +779,7 @@ def cmd_appimage_dir(a):
     copy_file(binaries["driver_lhsync.so"], os.path.join(linux64, "driver_lhsync.so"), epoch, 0o755)
     copy_file(binaries["lhsync"], os.path.join(linux64, "lhsync"), epoch, 0o755)
     copy_file(binaries["lhsync-monado"], os.path.join(share, "lhsync-monado"), epoch, 0o755)
+    copy_file(binaries["driver_lighthouse.so"], os.path.join(share, "driver_lighthouse.so"), epoch, 0o755)
     for out in outputs:
         copy_file(os.path.join(parts_dir, out), os.path.join(share, "headset-parts", out), epoch)
     for f in ROOT_FILES:

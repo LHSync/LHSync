@@ -1077,6 +1077,28 @@ TEST_CASE("service: level_none with two stations and no IMU source") {
   svc.Stop();
 }
 
+TEST_CASE("service: no level_none where the room is level by itself") {
+  std::string dir = TempDir("room_level"), ep = Endpoint("room_level");
+  FakeHeadset hs;
+  int udp = StartHeadset(hs, kHeadsetSerial, QuestPayload());
+  fake_host::Script s = Streamed();
+  fake_host::StationStep step;
+  step.stations = {Station("LHB-00000001", 1, 1, Generation::V2), Station("LHB-00000002", -1, 2, Generation::V2)};
+  step.level = true;
+  s.stations.push_back(step);
+  FakeHost host(s);
+  Service svc(host, Options(dir, ep, udp));
+  std::string err;
+  REQUIRE(svc.Start(&err));
+  Client c;
+  REQUIRE(c.Connect(ep));
+  FrameFeed feed(hs);
+  // (it comes within a second in the test above)
+  CHECK_FALSE(WaitWarning(c, "level_none", 5));
+  CHECK(c.status.get("stations"));
+  svc.Stop();
+}
+
 // ---------------------------------------------------------------------------------------------------- controller relay
 
 namespace {

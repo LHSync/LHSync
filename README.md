@@ -50,8 +50,33 @@ when it restarts.
 | 1.0 base stations | not tested |
 | Base stations from the OpenHouse room | supported |
 | Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | supported |
+| The same through openhouse or Valve's driver with Monado or WiVRn | not tested |
 | Controller relay to the Steam Frame | not tested |
 | Lighthouse-tracked headsets | not supported: LHSync stays off |
+
+## With the headset on Linux
+
+LHSync starts with the base station driver and quits 30 seconds after the VR runtime is gone. Set it up once:
+
+1. Install SteamVR. It doesn't have to run.
+2. Turn on **Run with WiVRn and Monado** in LHSync.
+3. Log out and in.
+4. In WiVRn, turn on the SteamVR Lighthouse driver.
+
+WiVRn and Monado both load the base station driver from SteamVR's folder, or from the folder in `STEAMVR_PATH`. LHSync
+sets `STEAMVR_PATH` to its own folder, `~/.local/share/LHSync/steamvr`. Everything in there links to SteamVR except the
+base station driver. LHSync's version of that file starts LHSync and then loads the driver you have installed. SteamVR's own files
+don't change.
+
+Turn the setting off before you delete LHSync by hand. WiVRn's Flatpak has no SteamVR Lighthouse support.
+
+This works with each of these drivers:
+
+- **Valve's driver** needs Valve's receivers. LHSync's driver file notes which receiver each device is on. The devices'
+  calibration comes from SteamVR's config folder.
+- **openhouse** tells it through its local telemetry (`LH_TELEMETRY_PORT`, 36840). The calibration comes from SteamVR's
+  config folder, or from `~/.config/lh/preinit/<serial>.json`, where `lhtool configs` puts it. Without a calibration
+  LHSync still aligns, but it can't level from the accelerometers.
 
 ## States
 

@@ -477,6 +477,8 @@ struct Service::Impl : HostPoseSink, EventSink {
     relay->SetActive(capture_on && ls.hello && ls.relay == LinkRelay::Ready);
   }
 
+  bool stations_level = false;
+
   void Stations(double now) {
     StationSnapshot snap;
     std::string drv;
@@ -517,6 +519,7 @@ struct Service::Impl : HostPoseSink, EventSink {
       serial_of[id] = s.serial;
       s.serial = id;
     }
+    stations_level = snap.level;
     engine->SetStations(snap);
   }
 
@@ -567,8 +570,9 @@ struct Service::Impl : HostPoseSink, EventSink {
       if (m) in.ships = m->version;
       if (!ls.part.empty() && !in.ships.empty() && VersionLess(ls.part, in.ships)) in.warnings.push_back("part_old");
     }
-    // No level source: the cameras level with three stations or more, the gravity filter with an open IMU source.
-    if (mode == ActivationMode::Linked && in.engine.level_source == LevelSource::None &&
+    // No level source: the cameras level with three stations or more, the gravity filter with an open IMU source, and
+    // some stations come levelled.
+    if (!stations_level && mode == ActivationMode::Linked && in.engine.level_source == LevelSource::None &&
         in.engine.stations_listed == 2 && imu_sources_open_.load() == 0)
       in.warnings.push_back("level_none");
     control.Broadcast(StatusJson(in, false));

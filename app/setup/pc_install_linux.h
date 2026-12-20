@@ -69,7 +69,8 @@ std::string MonadoDesktopEntry(const std::string &app_dir);
 bool VrPathsListsDriver(const std::string &json_text, const std::string &driver_dir);
 // The first "runtime" entry of an openvrpaths.vrpath text; "" when absent.
 std::string VrPathsRuntime(const std::string &json_text);
-// true when an OpenXR runtime manifest text names Monado or WiVRn (runtime.name or runtime.library_path, any case).
+// true when an OpenXR runtime manifest text names Monado or WiVRn (runtime.name or runtime.library_path, any case), or
+// names a libmonado (runtime.MND_libmonado_path).
 bool IsMonadoRuntimeManifest(const std::string &json_text, const std::string &path);
 
 // Sends SIGTERM to every process of this user whose /proc/<pid>/comm is name. Returns the number signalled.
