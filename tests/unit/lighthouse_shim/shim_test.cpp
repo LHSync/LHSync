@@ -140,6 +140,11 @@ TEST_CASE("driver link: it hands the driver through, notes the receivers and sta
   Setup s;
   std::string error;
   REQUIRE_MESSAGE(s.link.Enable(&error), error);
+  // openhouse installed since: Valve's driver kept next to its own, which it looks for next to this one.
+  Write(s.vr / kBin / "driver_lighthouse.so.stock", "valve"), Write(s.vr / kBin / "lh-libs/a.so", "a");
+  const fs::path f = s.link.Folder();
+  fs::remove(f / kBin / "other.so");
+  Write(f / kBin / "mine", "mine");
   setenv("XDG_RUNTIME_DIR", s.root.c_str(), 1);
   void *lib = dlopen((fs::path(s.link.Folder()) / kBin / "driver_lighthouse.so").c_str(), RTLD_LAZY);
   REQUIRE_MESSAGE(lib, dlerror());
@@ -148,6 +153,11 @@ TEST_CASE("driver link: it hands the driver through, notes the receivers and sta
   int e = 0;
   CHECK(factory("IVRWatchdogProvider_001", &e) == nullptr);
   CHECK(e == vr::VRInitError_Init_InterfaceNotFound);
+  CHECK(Read(f / kBin / "driver_lighthouse.so.stock") == "valve");
+  CHECK(Read(f / kBin / "lh-libs/a.so") == "a");
+  CHECK(Read(f / kBin / "other.so") == "other");
+  CHECK(Read(f / kBin / "mine") == "mine");
+  CHECK(fs::equivalent(f / kBin / "driver_lighthouse.so", s.link.shim));
   auto *p = (vr::IServerTrackedDeviceProvider *)factory(vr::IServerTrackedDeviceProvider_Version, &e);
   REQUIRE(p);
   CHECK(p->ShouldBlockStandbyMode());
