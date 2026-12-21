@@ -261,7 +261,9 @@ struct MonadoHost::Core {
       blocking.store(false);
       return;
     }
+    double before = Now();
     XrResult r = session->Open(&step);
+    now += Now() - before;  // (WiVRn answers once a headset connects)
     blocking.store(false);
     if (quit.load()) {
       session->Close();

@@ -46,6 +46,7 @@ struct FakeRuntime {
   XrResult create_result = XR_SUCCESS;
   bool create_blocks = false;     // CreateInstance waits until Release()
   bool create_inside = false;     // CreateInstance is waiting
+  std::function<void()> on_create;  // called in CreateInstance
   std::condition_variable cv;
   int create_calls = 0;
   int instances = 0;  // instances alive
@@ -91,6 +92,7 @@ class FakeXrApi : public monado::XrApi {
   XrResult CreateInstance(const XrInstanceCreateInfo *info, XrInstance *instance) override {
     std::unique_lock<std::mutex> g(rt_->m);
     rt_->create_calls++;
+    if (rt_->on_create) rt_->on_create();
     bool headless = false, xdev = false, timespec = false;
     for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
       std::string e = info->enabledExtensionNames[i];
