@@ -33,7 +33,7 @@ bool ParseDiscoveryReply(const std::string &text, DiscoveryReply &out) {
 }
 
 ProbeResult Probe(const std::vector<uint32_t> &targets, uint16_t port, const std::string &want_part,
-                  double duration_s, const std::function<bool()> &cancel) {
+                  double duration_s, const std::function<bool()> &cancel, double resend_s) {
   ProbeResult res;
   platform::UdpSocket sock;
   if (!sock.Open(platform::kIpv4Any, 0, true)) return res;
@@ -45,7 +45,7 @@ ProbeResult Probe(const std::vector<uint32_t> &targets, uint16_t port, const std
     double now = platform::MonotonicSeconds();
     if (now >= next_send) {
       for (uint32_t a : targets) sock.SendTo(a, port, "QLHS?");
-      next_send = now + 1.0;
+      next_send = now + resend_s;
     }
     uint32_t from = 0;
     int n = sock.RecvFrom(buf, sizeof buf, 0.1, &from, nullptr);

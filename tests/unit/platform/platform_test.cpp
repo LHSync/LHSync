@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "platform/platform.h"
+#include "platform/run.h"
 #include "third_party/doctest/doctest.h"
 
 using namespace lhsync::platform;
@@ -336,6 +337,31 @@ TEST_CASE("process start and exit") {
 
   CHECK(!StartDetached(exe + ".missing", {}, "", nullptr, &err));
 }
+
+#ifdef __linux__
+TEST_CASE("a console script runs in its folder, also when the terminal starts in another") {
+  namespace fs = std::filesystem;
+  std::random_device rd;
+  fs::path root = fs::temp_directory_path() / ("lhsync-test-" + std::to_string(rd()));
+  fs::path dir = root / "it's here", bin = root / "bin";
+  fs::create_directories(dir);
+  fs::create_directories(bin);
+  std::ofstream(dir / "payload") << "x";
+  // A terminal that starts its command in /, as wezterm does in the home folder.
+  std::ofstream(bin / "x-terminal-emulator") << "#!/bin/sh\ncd /\nshift\nexec \"$@\" </dev/null\n";
+  fs::permissions(bin / "x-terminal-emulator", fs::perms::owner_all);
+  const std::string path = EnvOr("PATH");
+  setenv("PATH", (bin.string() + ":" + path).c_str(), 1);
+  std::string err;
+  bool started = StartConsoleScript("cp payload copied", dir.string(), &err);
+  setenv("PATH", path.c_str(), 1);
+  REQUIRE_MESSAGE(started, err);
+  for (int i = 0; i < 500 && !fs::exists(dir / "copied"); i++) SleepMs(10);
+  CHECK(fs::exists(dir / "copied"));
+  std::error_code ec;
+  fs::remove_all(root, ec);
+}
+#endif
 
 TEST_CASE("single instance") {
   std::string name = UniqueName("lhsync-test-app");

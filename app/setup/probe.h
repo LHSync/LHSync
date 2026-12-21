@@ -28,10 +28,10 @@ struct ProbeResult {
   std::string address;    // sender of the matching reply, dotted quad
 };
 
-// Sends "QLHS?" to each target address every 1 s until a reply with part == want_part arrives, duration_s passes or
-// cancel() returns true.
+// Sends "QLHS?" to each target address every resend_s until a reply with part == want_part arrives, duration_s passes
+// or cancel() returns true.
 ProbeResult Probe(const std::vector<uint32_t> &targets, uint16_t port, const std::string &want_part,
-                  double duration_s, const std::function<bool()> &cancel = nullptr);
+                  double duration_s, const std::function<bool()> &cancel = nullptr, double resend_s = 1.0);
 
 // Directed broadcast addresses of the interfaces that are up, without loopback; 255.255.255.255 when there is none.
 std::vector<uint32_t> BroadcastTargets();

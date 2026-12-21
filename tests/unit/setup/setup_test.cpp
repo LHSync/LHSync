@@ -120,6 +120,7 @@ struct Env {
 struct Responder {
   platform::UdpSocket sock;
   std::atomic<bool> stop{false};
+  std::atomic<int> lost{0};  // queries left without a reply
   std::mutex mu;
   std::string reply;
   std::thread t;
@@ -132,6 +133,10 @@ struct Responder {
         uint16_t port = 0;
         int n = sock.RecvFrom(buf, sizeof buf, 0.05, &from, &port);
         if (n <= 0 || std::string(buf, (size_t)n) != "QLHS?") continue;
+        if (lost > 0) {
+          lost--;
+          continue;
+        }
         std::lock_guard<std::mutex> lock(mu);
         sock.SendTo(from, port, reply);
       }
@@ -600,6 +605,25 @@ TEST_CASE("ssh install: a headset that runs this version already is no proof of 
   SetupModel s = r.Snapshot();
   CHECK(s.ssh_text == "2.0.0 ran already. See the terminal.");
   CHECK(Shows(s, "2.0.0 ran already. See the terminal."));
+}
+
+TEST_CASE("ssh install: one lost query does not hide the version that runs already") {
+  Env env("no_device.adbscript");
+  Responder resp("QLHS 1 LHF-00000001 47280 Steam_Frame idle part=2.0.0");
+  resp.lost = 1;
+  SetupRunner::Options o = Opts(env, FreePort(), resp.port());
+  o.ssh_before_s = 1.0;
+  o.start_console = [](const std::string &, const std::string &, const std::string &, const std::string &,
+                       const SshRelayKey &, std::string *) { return true; };
+  SetupRunner r(o);
+  r.Start();
+  Command c;
+  c.kind = Command::SetupSshInstall;
+  c.id = "frame";
+  c.arg = "deck@192.168.1.20";
+  r.OnCommand(c);
+  REQUIRE(WaitUntil([&] { return r.Snapshot().ssh_state == StepState::Done; }));
+  CHECK(r.Snapshot().ssh_text == "2.0.0 ran already. See the terminal.");
 }
 
 TEST_CASE("ssh install: a relay key file goes to a module whose manifest names the option") {
