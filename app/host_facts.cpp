@@ -13,7 +13,6 @@ namespace {
 const char kServer[] = "vrserver.exe";
 #else
 const char kServer[] = "vrserver";
-const char kMonadoHost[] = "lhsync-monado";
 #endif
 }  // namespace
 
@@ -27,12 +26,7 @@ bool DriverOffInSettings(const std::string &vrsettings_text) {
 }
 
 std::string NoServiceReason() {
-  if (!platform::ProcessRunning(kServer)) {
-#ifndef _WIN32
-    if (platform::ProcessRunning(kMonadoHost)) return std::string();
-#endif
-    return "host_off";
-  }
+  if (!platform::ProcessRunning(kServer)) return "host_off";
   std::string dir = platform::SteamVrConfigDir(), text;
   if (!dir.empty() && ReadFile(JoinPath(dir, "steamvr.vrsettings"), text) && DriverOffInSettings(text))
     return "driver_off";

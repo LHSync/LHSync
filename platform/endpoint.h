@@ -20,7 +20,6 @@ enum class EndpointDrop {
   kByServer,  // EndpointServer::Disconnect
   kStopped,   // EndpointServer::Stop
 };
-const char *EndpointDropName(EndpointDrop d);  // "closed", "behind", "line_too_long", "by_server", "stopped"
 
 class EndpointServer {
  public:

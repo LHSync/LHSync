@@ -46,6 +46,7 @@ namespace fs = std::filesystem;
 
 constexpr double kTickS = 0.05;          // worker period, 20 Hz
 constexpr double kHmdEveryS = 0.5;       // Host::Hmd() reads, 2 Hz
+constexpr double kEndpointEveryS = 1.0;  // tries for a control endpoint another LHSync has
 constexpr double kStatusEveryS = 0.25;   // status messages, 4 Hz
 constexpr double kGravityStepS = 1.0;    // GravityFilter::Step on the worker
 constexpr double kGravityProcessS = 0.25;  // GravityFilter::Process on the gravity thread
@@ -67,17 +68,6 @@ fs::path U8(const std::string &p) {
 #else
   return fs::u8path(p);
 #endif
-}
-
-// a < b for dotted version numbers ("2.0.0").
-bool VersionLess(const std::string &a, const std::string &b) {
-  std::vector<std::string> x = Split(a, '.'), y = Split(b, '.');
-  for (size_t i = 0; i < std::max(x.size(), y.size()); i++) {
-    long u = i < x.size() ? strtol(x[i].c_str(), nullptr, 10) : 0;
-    long v = i < y.size() ? strtol(y[i].c_str(), nullptr, 10) : 0;
-    if (u != v) return u < v;
-  }
-  return false;
 }
 
 }  // namespace
@@ -110,7 +100,8 @@ struct Service::Impl : HostPoseSink, EventSink {
   std::string capture_error;       // reason of the last failure; "" after a success
   LinkRelay part_relay = LinkRelay::None;  // relay of the last hello
 
-  bool started = false, dormant = false;
+  bool started = false;
+  bool serving = false;  // the control endpoint is this service's (worker state)
   std::atomic<bool> run{false};
   std::thread worker, gravity_thread;
 
@@ -247,20 +238,28 @@ struct Service::Impl : HostPoseSink, EventSink {
       return false;
     }
     log.Open(data_dir);
-    LoadSettings(data_dir, settings, this);
     bool in_use = false;
     std::string err;
-    if (!control.Start(endpoint, HelloJson(), &in_use, &err)) {
-      if (in_use) {
-        dormant = true;
-        started = true;
-        Emit("service.already_running", {FStr("endpoint", endpoint)});
-        return true;
-      }
+    if (control.Start(endpoint, HelloJson(), &in_use, &err)) {
+      Serve();
+    } else if (in_use) {
+      Emit("service.already_running", {FStr("endpoint", endpoint)});
+    } else {
       if (error) *error = "control endpoint: " + err;
       log.Close();
       return false;
     }
+    started = true;
+    run = true;
+    worker = std::thread([this] { Worker(); });
+    return true;
+  }
+
+  // The rest of the start, once this service has the control endpoint.
+  void Serve() {
+    serving = true;
+    LoadSettings(data_dir, settings, this);
+    settings_level_ = settings.level_with_imu;
     Emit("service.started", {FStr("version", LHSYNC_VERSION), FStr("host", host.name()), FStr("os", kOs),
                              FStr("data_dir", platform::LogPath(data_dir))});
 
@@ -295,12 +294,7 @@ struct Service::Impl : HostPoseSink, EventSink {
       UseRelayKey();
       if (settings.enabled && have_relay_key) Capture(Now());
     }
-
-    started = true;
-    run = true;
     link->Start();
-    worker = std::thread([this] { Worker(); });
-    return true;
   }
 
   void Stop() {
@@ -321,7 +315,7 @@ struct Service::Impl : HostPoseSink, EventSink {
       host.Stop();
       host_started = false;
     }
-    if (!dormant) Emit("service.stopped", {});
+    if (serving) Emit("service.stopped", {});
     control.Stop();
     if (recorder.recording()) recorder.Close();
     if (engine) engine->SetRecorder(nullptr);
@@ -332,6 +326,12 @@ struct Service::Impl : HostPoseSink, EventSink {
   // Worker
 
   void Worker() {
+    // Another LHSync of this user has the endpoint, lhsync-monado or SteamVR's driver. It is free once that one ends.
+    for (double next_try = Now() + kEndpointEveryS; run && !serving; platform::SleepMs(20)) {
+      if (Now() < next_try) continue;
+      next_try = Now() + kEndpointEveryS;
+      if (control.Start(endpoint, HelloJson(), nullptr, nullptr)) Serve();
+    }
     double next = Now();
     while (run) {
       double now = Now();
@@ -416,13 +416,13 @@ struct Service::Impl : HostPoseSink, EventSink {
       }
       if (host_started && now >= next_gravity) {
         next_gravity = now + kGravityStepS;
-        if (settings.level_with_imu) {
-          GravityRef ref;
-          ref.ok = engine->GravityFrame(ref.C, ref.turn, ref.key);
-          bool on = false;
-          M3 tilt;
-          if (gravity->Step(now, ref, on, tilt)) engine->SetGravity(on, tilt);
-        }
+        // Called with level_with_imu off too: the step then takes the tilt away, and applies it again once the setting is
+        // on.
+        GravityRef ref;
+        ref.ok = engine->GravityFrame(ref.C, ref.turn, ref.key);
+        bool on = false;
+        M3 tilt;
+        if (gravity->Step(now, ref, on, tilt)) engine->SetGravity(on, tilt);
       }
     }
 
@@ -782,7 +782,6 @@ struct Service::Impl : HostPoseSink, EventSink {
       else link->SetRelay(false, have_relay_key ? &relay_key : nullptr);
     }
     settings_level_ = settings.level_with_imu;
-    if (!settings.level_with_imu) engine->SetGravity(false, M3());
     if (key == "record_sessions" && settings.record_sessions && sessions_seen > 0 && !recorder.recording())
       StartRecording(nullptr);
     return true;
@@ -876,11 +875,7 @@ void Service::AddImuProvider(std::unique_ptr<ImuProvider> provider) {
 void Service::SetHeadSampleSource(HeadSampleSource *source) { impl_->head_source = source; }
 
 bool Service::Start(std::string *error) {
-  if (impl_->started) return true;
-  impl_->settings_level_ = true;
-  bool ok = impl_->Start(error);
-  impl_->settings_level_ = impl_->settings.level_with_imu;
-  return ok;
+  return impl_->started || impl_->Start(error);
 }
 
 void Service::Stop() { impl_->Stop(); }

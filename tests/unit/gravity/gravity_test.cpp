@@ -409,3 +409,24 @@ TEST_CASE("invalid offsets file") {
   CHECK(JParse(text, root));
   CHECK(root.get("offsets")->o.size() == 2);
 }
+
+TEST_CASE("switched off: no calibration lookups, no events, no wanted sources") {
+  int lookups = 0;
+  std::vector<std::string> events;
+  struct Sink : EventSink {
+    std::vector<std::string> *out;
+    void OnEvent(const Event &e) override { out->push_back(e.code); }
+  } sink;
+  sink.out = &events;
+  GravityFilter f("", &sink);
+  f.SetCalibration([&](const std::string &, const std::string &, ImuCalibration *) { return ++lookups < 0; });
+  f.SetDevice(1, "LHR-00000001", "rx1");
+  f.SetEnabled(false);
+  for (int i = 0; i < 40; i++) f.Process(i * 0.25);
+  CHECK(lookups == 0);
+  CHECK(events.empty());
+  CHECK(f.WantedSources().empty());
+  f.SetEnabled(true);
+  for (int i = 40; i < 80; i++) f.Process(i * 0.25);
+  CHECK(lookups > 0);
+}

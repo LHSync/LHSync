@@ -1,8 +1,10 @@
 // String formatting and small string helpers.
 #pragma once
+#include <algorithm>
 #include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -73,6 +75,17 @@ inline std::string AlnumLower(const std::string &s) {
   for (char c : s)
     if (isalnum((unsigned char)c)) out += (char)tolower((unsigned char)c);
   return out;
+}
+
+// a < b for dotted version numbers ("2.0.0").
+inline bool VersionLess(const std::string &a, const std::string &b) {
+  std::vector<std::string> x = Split(a, '.'), y = Split(b, '.');
+  for (size_t i = 0; i < std::max(x.size(), y.size()); i++) {
+    long u = i < x.size() ? strtol(x[i].c_str(), nullptr, 10) : 0;
+    long v = i < y.size() ? strtol(y[i].c_str(), nullptr, 10) : 0;
+    if (u != v) return u < v;
+  }
+  return false;
 }
 
 // dir and name joined by '/'; no separator added when dir is empty or ends in '/' or '\'.

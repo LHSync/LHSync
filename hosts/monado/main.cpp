@@ -4,7 +4,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -32,18 +31,20 @@ class StderrEvents : public lhsync::EventSink {
  public:
   void OnEvent(const lhsync::Event &e) override {
     std::string line = lhsync::LocalTimeText() + " " + lhsync::FormatEvent(e) + "\n";
-    {
-      std::lock_guard<std::mutex> g(m_);
-      std::fputs(line.c_str(), stderr);
-      std::fflush(stderr);
-    }
-    if (lhsync::EventSink *next = next_.load(std::memory_order_acquire)) next->OnEvent(e);
+    std::lock_guard<std::mutex> g(m_);
+    std::fputs(line.c_str(), stderr);
+    std::fflush(stderr);
+    if (next_) next_->OnEvent(e);
   }
-  void SetNext(lhsync::EventSink *next) { next_.store(next, std::memory_order_release); }
+  // After SetNext(nullptr) no call is inside the sink that was set.
+  void SetNext(lhsync::EventSink *next) {
+    std::lock_guard<std::mutex> g(m_);
+    next_ = next;
+  }
 
  private:
   std::mutex m_;
-  std::atomic<lhsync::EventSink *> next_{nullptr};
+  lhsync::EventSink *next_ = nullptr;
 };
 
 void Usage(FILE *f) { std::fputs("usage: lhsync-monado [--autostart] [--until-gone] [--no-app] [--data-dir DIR] [--endpoint NAME]\n"
@@ -105,7 +106,7 @@ int main(int argc, char **argv) {
 
   if (autostart) {
     if (!StartedWithHeadset()) {
-      until_gone = false;  // (no driver starts it in this login: it stays)
+      until_gone = false;  // (no driver starts it in this login: it stays, and serves each runtime)
     } else if (!until_gone) {
       // At login. One that ran on would hold the control endpoint, and SteamVR's driver stays off when it finds it taken.
       std::printf("lhsync-monado starts when a headset connects\n");
@@ -137,32 +138,38 @@ int main(int argc, char **argv) {
   lhsync::monado::MonadoHostOptions host_options = lhsync::monado::DefaultMonadoHostOptions(&events);
   host_options.start_app = app;
   lhsync::monado::MonadoHost host(std::move(host_options));
-  lhsync::Service service(host, options);
-  // The IMU calibrations of devices SteamVR never had.
-  if (std::string preinit = lhsync::monado::DefaultOpenhousePreinitDir(); !preinit.empty())
-    service.AddImuProvider(lhsync::MakeDeviceFileProvider(preinit));
-  events.SetNext(service.events());
-  std::string error;
-  if (!service.Start(&error)) {
-    events.OnEvent(lhsync::Event{0, "monado.service_failed", {lhsync::FStr("error", error)}});
-    return 1;
-  }
-
-  int sig = 0;
-  if (until_gone) {
+  int sig = -1;
+  const timespec second{1, 0};
+  do {
+    // Without --until-gone the control endpoint is taken only while a runtime is there. SteamVR's driver needs it
+    // otherwise.
+    if (!until_gone) {
+      host.Open();
+      while (!host.connected() && (sig = sigtimedwait(&stop_signals, nullptr, &second)) < 0) {
+      }
+      if (sig > 0) break;
+    }
+    lhsync::Service service(host, options);
+    // The IMU calibrations of devices SteamVR never had.
+    if (std::string preinit = lhsync::monado::DefaultOpenhousePreinitDir(); !preinit.empty())
+      service.AddImuProvider(lhsync::MakeDeviceFileProvider(preinit));
+    events.SetNext(service.events());
+    std::string error;
+    if (!service.Start(&error)) {
+      events.OnEvent(lhsync::Event{0, "monado.service_failed", {lhsync::FStr("error", error)}});
+      events.SetNext(nullptr);
+      return 1;
+    }
     lhsync::monado::SessionEnd end;
-    const timespec second{1, 0};
     while ((sig = sigtimedwait(&stop_signals, nullptr, &second)) < 0 &&
            !end.Over(lhsync::platform::MonotonicSeconds(), host.connected())) {
     }
-  } else {
-    sigwait(&stop_signals, &sig);
-  }
-  events.OnEvent(lhsync::Event{0, "monado.stopping", {sig > 0 ? lhsync::FStr("signal", sig == SIGTERM ? "SIGTERM" : "SIGINT")
-                                                              : lhsync::FStr("reason", "runtime_gone")}});
-  service.Stop();
+    events.OnEvent(lhsync::Event{0, "monado.stopping", {sig > 0 ? lhsync::FStr("signal", sig == SIGTERM ? "SIGTERM" : "SIGINT")
+                                                                : lhsync::FStr("reason", "runtime_gone")}});
+    service.Stop();
+    events.SetNext(nullptr);
+  } while (!until_gone && sig < 0);
   host.Close();
-  events.SetNext(nullptr);
   if (host.blocked()) {
     // The runtime thread is inside xrCreateInstance; the process ends without running static destructors.
     std::fflush(nullptr);

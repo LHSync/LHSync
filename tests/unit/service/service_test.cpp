@@ -781,7 +781,28 @@ TEST_CASE("service: a second service of the same user") {
   Client c;
   REQUIRE(c.Connect(ep));
   REQUIRE(c.WaitState("no_hmd", 5));
+  c.Close();
+  // The first ends (SteamVR started while lhsync-monado was still ending): the second takes its place.
+  s1.Stop();
+  Client c2;
+  REQUIRE(c2.Connect(ep, 5));
+  CHECK(c2.WaitFor([&] { return c2.State() == "searching"; }, 5));
   s2.Stop();
+  REQUIRE(ReadFile(dir2 + "/lhsync.log", log));
+  CHECK(log.find("service.started") != std::string::npos);
+  CHECK(log.find("service.stopped") != std::string::npos);
+}
+
+TEST_CASE("service: one that waits for the endpoint ends at once") {
+  std::string dir = TempDir("waiting_a"), dir2 = TempDir("waiting_b"), ep = Endpoint("waiting");
+  FakeHost host1(fake_host::Script{}), host2(fake_host::Script{});
+  Service s1(host1, Options(dir, ep, 9)), s2(host2, Options(dir2, ep, 9));
+  std::string err;
+  REQUIRE(s1.Start(&err));
+  REQUIRE(s2.Start(&err));
+  double t = platform::MonotonicSeconds();
+  s2.Stop();
+  CHECK(platform::MonotonicSeconds() - t < 0.5);
   s1.Stop();
 }
 

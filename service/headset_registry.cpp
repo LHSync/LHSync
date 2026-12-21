@@ -113,13 +113,6 @@ bool HeadsetRegistry::Save() {
   return WriteFileAtomic(path_, Text());
 }
 
-const RegistryEntry *HeadsetRegistry::Find(const std::string &id) const {
-  if (id.empty()) return nullptr;
-  for (const RegistryEntry &e : entries_)
-    if (e.id == id) return &e;
-  return nullptr;
-}
-
 std::string HeadsetRegistry::Choice(const std::string &streamer) const {
   for (auto &c : choice_)
     if (c.first == streamer) return c.second;
