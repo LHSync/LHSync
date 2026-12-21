@@ -26,7 +26,7 @@ int RenderPreview(const std::string &folder, const std::string &app_version) {
     std::fprintf(stderr, "preview: no drawing target\n");
     return -1;
   }
-  int written = 0;
+  int written = 0, failed = 0;
   for (pages::Sample &s : pages::PreviewSamples(app_version)) {
     pages::PageApp app;
     app.ui = s.ui;
@@ -37,13 +37,14 @@ int RenderPreview(const std::string &folder, const std::string &app_version) {
     std::string path = JoinPath(folder, s.name + ".png");
     if (!ok || !target->SavePng(path)) {
       std::fprintf(stderr, "preview: %s failed\n", path.c_str());
+      failed++;
       continue;
     }
     std::printf("%s\n", path.c_str());
     written++;
   }
-  std::printf("preview: %d files\n", written);
-  return written;
+  std::printf("preview: %d files, %d failed\n", written, failed);
+  return failed ? -1 : written;
 }
 
 }  // namespace lhsync

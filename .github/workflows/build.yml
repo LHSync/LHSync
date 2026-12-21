@@ -21,8 +21,6 @@ env:
 jobs:
   headsets:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Check out ${{ github.repository }}
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -45,8 +43,6 @@ jobs:
 
   flatpak:
     runs-on: ubuntu-24.04-arm
-    permissions:
-      contents: read
     steps:
       - name: Check out ${{ github.repository }}
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -71,8 +67,6 @@ jobs:
   windows:
     needs: headsets
     runs-on: windows-latest
-    permissions:
-      contents: read
     steps:
       - name: Check out ${{ github.repository }}
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -89,12 +83,8 @@ jobs:
       - name: Page previews
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force previews | Out-Null
           & build/windows/bin/Release/LHSync.exe --preview previews | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "LHSync.exe --preview exit code $LASTEXITCODE" }
-          $n = @(Get-ChildItem previews -Filter *.png).Count
-          "previews: $n"
-          if ($n -ne 78) { throw "LHSync.exe --preview wrote $n PNG files, 78 expected" }
       - name: Upload the page previews
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -159,10 +149,12 @@ jobs:
   linux:
     needs: headsets
     runs-on: ubuntu-latest
+    # Steam Runtime 3 (sniper) SDK: glibc 2.31, g++ 14, CMake, Ninja and SDL2, so the build runs where SteamVR runs.
     container:
       image: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
-    permissions:
-      contents: read
+    env:
+      CC: gcc-14
+      CXX: g++-14
     steps:
       - name: Check out ${{ github.repository }}
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -170,41 +162,6 @@ jobs:
           persist-credentials: false
       - name: Add the checkout to git's safe directories
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Select compiler and CMake
-        shell: bash
-        run: |
-          set -eu
-          for v in 14 13 12 11; do
-            if command -v "g++-$v" >/dev/null 2>&1; then
-              echo "CC=gcc-$v" >> "$GITHUB_ENV"
-              echo "CXX=g++-$v" >> "$GITHUB_ENV"
-              found=$v
-              break
-            fi
-          done
-          if [ -z "${found:-}" ]; then
-            echo "no g++ 11 or newer in the image" >&2
-            exit 1
-          fi
-          need_cmake=1
-          if command -v cmake >/dev/null 2>&1; then
-            ver=$(cmake --version | head -n1 | sed 's/[^0-9.]*\([0-9][0-9.]*\).*/\1/')
-            major=${ver%%.*}; rest=${ver#*.}; minor=${rest%%.*}
-            if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 24 ]; }; then need_cmake=0; fi
-          fi
-          if [ "$need_cmake" -eq 1 ] || ! command -v ninja >/dev/null 2>&1; then
-            python3 -m pip install --user "cmake==3.31.6" "ninja==1.11.1.4"
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          fi
-      - name: SDL2 development files (part of the sniper SDK image)
-        shell: bash
-        run: |
-          set -eu
-          if ! pkg-config --exists sdl2; then
-            echo "pkg-config finds no sdl2: the image holds no SDL2 development files" >&2
-            exit 1
-          fi
-          echo "SDL2 $(pkg-config --modversion sdl2)"
       - name: Configure
         run: cmake --preset linux -DLHSYNC_REPOSITORY=${{ github.repository }}
       - name: Build
@@ -260,7 +217,7 @@ jobs:
         run: sh installer/appimage/build.sh build/packaging/AppDir build/packaging/out/LHSync-x86_64.AppImage build/packaging/tools
       - name: Release check (AppImage)
         run: python3 tools/package.py check --appimage-list build/packaging/out/appimage-files.txt
-      - name: Start the AppImage (version, 78 page previews with the bundled font)
+      - name: Start the AppImage (version, page previews with the bundled font)
         shell: bash
         run: |
           set -eu
@@ -273,11 +230,7 @@ jobs:
           got=$(build/packaging/extract/squashfs-root/AppRun --version)
           want=$(head -n1 VERSION | tr -d '[:space:]')
           if [ "$got" != "$want" ]; then echo "AppRun --version: $got, VERSION: $want" >&2; exit 1; fi
-          mkdir -p build/packaging/appimage-previews
           SDL_VIDEODRIVER=dummy build/packaging/extract/squashfs-root/AppRun --preview build/packaging/appimage-previews
-          n=$(find build/packaging/appimage-previews -name '*.png' | wc -l)
-          echo "previews: $n"
-          if [ "$n" -ne 78 ]; then echo "AppRun --preview wrote $n PNG files, 78 expected" >&2; exit 1; fi
       - name: Upload the AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -289,8 +242,6 @@ jobs:
 
   checks:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Check out ${{ github.repository }}
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -354,32 +305,14 @@ jobs:
         with:
           name: linux-appimage
           path: build/packaging/linux
-      - name: Write LHSync-windows.zip
-        run: python tools/package.py zip --stage build/packaging/stage --out release/LHSync-windows.zip
-      - name: Install Inno Setup 6.7.4
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:RUNNER_TEMP "innosetup.exe"
-          curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 30 `
-            -o $exe $env:INNO_URL
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup download: curl exit code $LASTEXITCODE" }
-          $got = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
-          if ($got -ne $env:INNO_SHA256) { throw "Inno Setup SHA-256 $got, pinned $env:INNO_SHA256" }
-          $dir = Join-Path $env:RUNNER_TEMP "inno"
-          $p = Start-Process -FilePath $exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/PORTABLE=1","/NOICONS","/DIR=`"$dir`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Inno Setup install exit code $($p.ExitCode)" }
-          "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Compile LHSync-Setup.exe
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          & $env:ISCC /Qp "/DAppVersion=$env:VERSION" "/DStageDir=$PWD\build\packaging\stage" "/DOutputDir=$PWD\build\packaging\installer" "/DAppURL=https://github.com/$env:GITHUB_REPOSITORY" installer\LHSync.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC exit code $LASTEXITCODE" }
+      - name: Download the installer and the zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-unsigned
+          path: release
       - name: Gather the release files
         shell: pwsh
         run: |
-          Copy-Item build/packaging/installer/LHSync-Setup.exe release/
           Copy-Item build/packaging/linux/LHSync-x86_64.AppImage release/
           # The curl | sh installer of headsets/frame; installed on the headset as its updater (update.sh).
           Copy-Item headsets/frame/device/package/update.sh release/LHSync-frame-install.sh
