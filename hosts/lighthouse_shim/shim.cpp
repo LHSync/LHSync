@@ -26,7 +26,7 @@ extern char **environ;
 
 namespace {
 
-void Say(const char *what, const char *detail) { fprintf(stderr, "LHSync driver link: %s%s%s\n", what, *detail ? ": " : "", detail); }
+void Say(const char *what, const char *detail) { fprintf(stderr, "LHSync base station driver: %s%s%s\n", what, *detail ? ": " : "", detail); }
 
 std::string RealPath(const std::string &p) {
   char buf[PATH_MAX];

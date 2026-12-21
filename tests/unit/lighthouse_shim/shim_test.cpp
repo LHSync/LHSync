@@ -127,6 +127,19 @@ TEST_CASE("driver link: a SteamVR folder of links with LHSync's driver in it") {
   unsetenv("STEAMVR_PATH");
 }
 
+TEST_CASE("driver link: off while SteamVR's driver file is away") {
+  Setup s;
+  std::string error;
+  REQUIRE_MESSAGE(s.link.Enable(&error), error);
+  const fs::path bin = fs::path(s.link.Folder()) / kBin;
+  fs::remove(s.vr / kBin / "driver_lighthouse.so");  // (an update of SteamVR is replacing it)
+  REQUIRE(s.link.Disable(&error));
+  // LHSync's driver is out of the folder all the same: its file may be deleted next.
+  CHECK(fs::read_symlink(bin / "driver_lighthouse.so") == s.vr / kBin / "driver_lighthouse.so");
+  CHECK_FALSE(fs::is_symlink(bin / "driver_lighthouse.real.so"));
+  CHECK_FALSE(fs::exists(s.Conf()));
+}
+
 TEST_CASE("driver link: no SteamVR") {
   Setup s;
   fs::remove_all(s.vr);

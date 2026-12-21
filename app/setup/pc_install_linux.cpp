@@ -153,6 +153,22 @@ bool VrPathsListsDriver(const std::string &json_text, const std::string &driver_
   return false;
 }
 
+std::string VrPathsWithoutDriver(const std::string &json_text, const std::string &driver_dir) {
+  JVal root;
+  if (!JParse(json_text, root) || root.t != JVal::Obj) return std::string();
+  const std::string gone = StripSlash(driver_dir);
+  for (auto &member : root.o) {
+    if (member.first != "external_drivers" || member.second.t != JVal::Arr) continue;
+    std::vector<JVal> &list = member.second.a;
+    const size_t before = list.size();
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&gone](const JVal &e) { return e.t == JVal::Str && StripSlash(e.s) == gone; }),
+               list.end());
+    return list.size() == before ? std::string() : JWrite(root, 1) + "\n";
+  }
+  return std::string();
+}
+
 std::string VrPathsRuntime(const std::string &json_text) {
   JVal root;
   if (!JParse(json_text, root)) return std::string();
@@ -235,6 +251,10 @@ PcFacts PcInstall::Read() const {
     break;
   }
   f.monado_enabled = Exists(AutostartFile());
+  platform::DriverLink link;
+  link.data_dir = opt_.data_dir;
+  // (the setting is there once lhsync-monado --autostart made the link)
+  f.monado_pending = f.monado_enabled && Exists(Join(opt_.config_dir, "environment.d/60-lhsync.conf")) && !link.Active();
   return f;
 }
 
@@ -269,18 +289,18 @@ bool PcInstall::CopyPayload(std::string *error) {
   return true;
 }
 
-bool PcInstall::RunVrPathReg(const char *verb, std::string *error) {
+PcInstall::Reg PcInstall::RunVrPathReg(const char *verb, std::string *error) {
   std::string exe = VrPathReg();
   if (exe.empty()) {
     if (error) *error = "vrpathreg not found: openvrpaths.vrpath names no runtime";
-    return false;
+    return Reg::Missing;
   }
   std::vector<std::string> args = {verb, DriverDir()};
   platform::RunResult r = opt_.run ? opt_.run(exe, args, opt_.command_timeout_s)
                                    : platform::RunProcess(exe, args, opt_.command_timeout_s);
   if (!r.started) {
     if (error) *error = "vrpathreg: " + r.error;
-    return false;
+    return Reg::Missing;
   }
   if (r.timed_out || r.exit_code != 0) {
     std::string line = LastLine(r.output);
@@ -288,23 +308,48 @@ bool PcInstall::RunVrPathReg(const char *verb, std::string *error) {
       *error = "vrpathreg " + std::string(verb) + ": " +
                (line.empty() ? (r.timed_out ? std::string("timed out") : "exit code " + std::to_string(r.exit_code))
                              : line);
-    return false;
+    return Reg::Refused;
   }
-  return true;
+  return Reg::Done;
 }
 
 bool PcInstall::InstallDriver(std::string *error) {
+  // Nothing is copied without a vrpathreg to run, and a registration that fails leaves nothing it copied.
+  if (std::string reg = VrPathReg(); reg.empty() || access(reg.c_str(), X_OK) != 0) {
+    if (error) *error = "vrpathreg not found: start SteamVR once, then install again";
+    return false;
+  }
+  const bool had_app = Exists(AppDir()), had_entry = Exists(DesktopFile());
   if (!CopyPayload(error)) return false;
-  if (!WriteText(DesktopFile(), AppDesktopEntry(AppDir()), error)) return false;
-  return RunVrPathReg("adddriver", error);
+  if (WriteText(DesktopFile(), AppDesktopEntry(AppDir()), error) && RunVrPathReg("adddriver", error) == Reg::Done)
+    return true;
+  std::error_code ec;
+  if (!had_entry) fs::remove(DesktopFile(), ec);
+  if (!had_app) fs::remove_all(AppDir(), ec);
+  return false;
 }
 
 bool PcInstall::UninstallDriver(std::string *error) {
-  bool ok = RunVrPathReg("removedriver", error);
+  // vrpathreg ran and refused: SteamVR still lists the driver, so its files stay and a second try can finish.
+  // Without a vrpathreg SteamVR is gone, and the driver's entry is taken out of openvrpaths.vrpath here.
+  std::string why;
+  const Reg reg = RunVrPathReg("removedriver", &why);
+  if (reg == Reg::Refused) {
+    if (error) *error = why;
+    return false;
+  }
+  if (std::string text; reg == Reg::Missing && ReadFile(opt_.vrpaths_file, text)) {
+    const std::string without = VrPathsWithoutDriver(text, DriverDir());
+    if (!without.empty() && !WriteText(opt_.vrpaths_file, without, error)) return false;
+  }
   std::error_code ec;
   fs::remove(DesktopFile(), ec);
-  if (!Exists(AutostartFile())) fs::remove_all(AppDir(), ec);
-  return ok;
+  if (!Exists(AutostartFile())) {
+    platform::DriverLink link;  // (its driver is in AppDir)
+    link.data_dir = opt_.data_dir, link.config_dir = opt_.config_dir;
+    if (link.Disable(nullptr)) fs::remove_all(AppDir(), ec);  // (a link that stays needs the driver it names)
+  }
+  return true;
 }
 
 bool PcInstall::SetMonado(bool on, std::string *error) {
@@ -324,7 +369,7 @@ bool PcInstall::SetMonado(bool on, std::string *error) {
   fs::remove(AutostartFile(), ec);
   platform::DriverLink link;  // (--autostart made it)
   link.data_dir = opt_.data_dir, link.config_dir = opt_.config_dir;
-  link.Disable(nullptr);
+  const bool unlinked = link.Disable(nullptr);
   if (opt_.stop)
     opt_.stop(kMonadoName);
   else
@@ -333,6 +378,7 @@ bool PcInstall::SetMonado(bool on, std::string *error) {
     if (error) *error = "cannot remove " + AutostartFile();
     return false;
   }
+  if (unlinked && !Read().driver_installed) fs::remove_all(AppDir(), ec);  // (as UninstallDriver does without this setting)
   return true;
 }
 

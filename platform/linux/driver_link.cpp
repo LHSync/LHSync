@@ -95,11 +95,12 @@ bool DriverLink::Disable(std::string *error) const {
   std::error_code ec;
   fs::remove(fs::path(config_dir) / "environment.d/60-lhsync.conf", ec);
   const fs::path bin = fs::path(Folder()) / kBin;
-  if (!fs::exists(bin / kReal, ec)) return true;
-  const fs::path real = fs::read_symlink(bin / kReal, ec);
-  fs::remove(bin / kDriver, ec);
-  fs::create_symlink(real, bin / kDriver, ec);
-  fs::remove(bin / kReal, ec);
+  if (!fs::is_symlink(bin / kReal, ec)) return true;
+  const fs::path real = fs::read_symlink(bin / kReal, ec), next = bin / (std::string(kDriver) + ".new");
+  if (!ec) fs::remove(next, ec);
+  if (!ec) fs::create_symlink(real, next, ec);
+  if (!ec) fs::rename(next, bin / kDriver, ec);  // (the folder always has a driver file)
+  if (!ec) fs::remove(bin / kReal, ec);
   if (ec && error) *error = ec.message();
   return !ec;
 }
