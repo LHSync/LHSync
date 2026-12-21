@@ -64,6 +64,7 @@ struct FakeRuntime {
   bool connect_ok = true;
   bool connected = false;
   int connects = 0;
+  bool ended = false;  // the runtime the connection was made to has ended: lists stay, calls fail until Connect
   std::vector<FakeMndDevice> mnd_devices;
   int32_t head = -1;
   std::vector<FakeOrigin> origins;
@@ -224,11 +225,16 @@ class FakeMonadoApi : public monado::MonadoApi {
     std::lock_guard<std::mutex> g(rt_->m);
     rt_->connects++;
     rt_->connected = rt_->connect_ok;
+    if (rt_->connected) rt_->ended = false;
     return rt_->connected;
   }
   void Disconnect() override {
     std::lock_guard<std::mutex> g(rt_->m);
     rt_->connected = false;
+  }
+  bool Alive() override {
+    std::lock_guard<std::mutex> g(rt_->m);
+    return rt_->connected && !rt_->ended;
   }
   mnd_result_t DeviceCount(uint32_t *n) override {
     std::lock_guard<std::mutex> g(rt_->m);
@@ -264,6 +270,7 @@ class FakeMonadoApi : public monado::MonadoApi {
   }
   mnd_result_t ReferenceSpaceOffset(mnd_reference_space_type_t t, mnd_pose_t *o) override {
     std::lock_guard<std::mutex> g(rt_->m);
+    if (rt_->ended) return MND_ERROR_OPERATION_FAILED;
     if (t != MND_SPACE_REFERENCE_TYPE_STAGE) return MND_ERROR_INVALID_VALUE;
     *o = Mnd(rt_->stage);
     return MND_SUCCESS;
@@ -282,13 +289,14 @@ class FakeMonadoApi : public monado::MonadoApi {
   }
   mnd_result_t TrackingOriginOffset(uint32_t o, mnd_pose_t *p) override {
     std::lock_guard<std::mutex> g(rt_->m);
+    if (rt_->ended) return MND_ERROR_OPERATION_FAILED;
     if (o >= rt_->origins.size()) return MND_ERROR_INVALID_VALUE;
     *p = Mnd(rt_->origins[o].offset);
     return MND_SUCCESS;
   }
   mnd_result_t SetTrackingOriginOffset(uint32_t o, const mnd_pose_t *p) override {
     std::lock_guard<std::mutex> g(rt_->m);
-    if (o >= rt_->origins.size() || rt_->set_fails) return MND_ERROR_OPERATION_FAILED;
+    if (o >= rt_->origins.size() || rt_->set_fails || rt_->ended) return MND_ERROR_OPERATION_FAILED;
     rt_->origins[o].offset = monado::FromMnd(*p);
     rt_->sets.push_back({o, monado::FromMnd(*p)});
     return MND_SUCCESS;

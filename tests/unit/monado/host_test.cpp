@@ -621,6 +621,7 @@ TEST_CASE("monado host: WiVRn's headset leaves and comes back") {
   CHECK(without > all / 2);
   CHECK(ev.Count("monado.headset_away") == 1);
   CHECK(ev.Count("monado.connected") == 1);
+  CHECK(ev.Count("monado.devices") == 1);  // the sessions that look for it say nothing
   for (const PoseLog::Pose &p : poses.poses()) CHECK(p.device != -1);
   CHECK(std::fabs(OriginOffset(rt, 1).p.x - 1) < 1e-6);  // the alignment stays
   // Back.
@@ -645,6 +646,38 @@ TEST_CASE("monado host: WiVRn's headset leaves and comes back") {
   for (; t < 130; t += 0.1) h.Step(t);
   CHECK_FALSE(h.connected());
   CHECK(h.Devices().empty());
+}
+
+TEST_CASE("monado host: WiVRn starts again while its headset is away") {
+  auto rt = StandardRuntime();
+  EventLog ev;
+  MonadoHost h(FakeOptions(rt, &ev));
+  Connect(h, 10);
+  const Transform x = X(Quat(), {1, 0, 0});
+  h.Apply(x, false);
+  double t = 10.1;
+  for (; t < 30; t += 0.1) h.Step(t);
+  REQUIRE(ev.Count("monado.headset_away") == 1);
+  REQUIRE(std::fabs(OriginOffset(rt, 1).p.x - 1) < 1e-6);
+  // The WiVRn that runs now is another one: the offset written went with the first.
+  {
+    std::lock_guard<std::mutex> g(rt->m);
+    rt->ended = true;
+    rt->origins[1].offset = Rigid();
+  }
+  for (; t < 45; t += 0.1) {
+    {
+      std::lock_guard<std::mutex> g(rt->m);
+      if (!rt->sessions && rt->states.empty()) rt->states.push_back(XR_SESSION_STATE_READY);
+    }
+    h.Step(t);
+    h.Apply(x, false);
+  }
+  CHECK(h.connected());
+  CHECK(ev.Count("monado.connected") == 2);
+  CHECK(std::fabs(OriginOffset(rt, 1).p.x - 1) < 1e-6);
+  std::lock_guard<std::mutex> g(rt->m);
+  CHECK(rt->connects == 2);
 }
 
 TEST_CASE("monado host: only WiVRn's still headset counts as away") {

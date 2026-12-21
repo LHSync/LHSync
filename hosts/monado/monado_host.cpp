@@ -240,6 +240,20 @@ struct MonadoHost::Core {
         }
       }
     }
+    if (away) {
+      // libmonado is still connected to the runtime the headset left. If that one ended and another runs, the offsets
+      // written went with it.
+      bool alive;
+      {
+        std::lock_guard<std::mutex> g(mnd_m);
+        alive = mnd_connected && mnd->Alive();
+      }
+      if (!alive) {
+        Emit("monado.session_lost", {FNum("retry_s", kRetryS, 0)});
+        Lose(now, true);
+        return;
+      }
+    }
     if (!session) session = std::make_unique<OpenXrSession>(*xr);
     std::string step;
     blocking.store(true);
@@ -420,7 +434,7 @@ struct MonadoHost::Core {
       }
     }
     devs = std::move(next);
-    if (changed) Emit("monado.devices", {FInt("xdevs", (int64_t)list.size()), FInt("lighthouse", (int64_t)hd.size()),
+    if (changed && !away) Emit("monado.devices", {FInt("xdevs", (int64_t)list.size()), FInt("lighthouse", (int64_t)hd.size()),
                                          FInt("lighthouse_origins", (int64_t)lh.size()), FBool("hmd", h.present)});
   }
 
@@ -740,7 +754,6 @@ void MonadoHost::Stop() {
 
 bool MonadoHost::Stations(StationSnapshot &out) {
   std::vector<StationPose> list;
-  uint64_t epoch = 0;
   bool level = false;
   {
     std::lock_guard<std::mutex> g(core_->db_m);
@@ -750,11 +763,7 @@ bool MonadoHost::Stations(StationSnapshot &out) {
   out = StationSnapshot();
   out.stations = std::move(list);
   out.origin = StationOrigin::Runtime;
-  out.held = false;
-  out.settled = true;
-  out.epoch = epoch;
   out.level = level;
-  out.room.clear();
   return true;
 }
 

@@ -15,6 +15,9 @@ class MonadoApi {
   virtual bool Connect() = 0;
   // mnd_root_destroy.
   virtual void Disconnect() = 0;
+  // Whether the runtime still answers on this connection (mnd_root_update_client_list). The device and origin lists
+  // are read from memory and stay after the runtime has ended; the offsets are calls to it.
+  virtual bool Alive() = 0;
   virtual mnd_result_t DeviceCount(uint32_t *count) = 0;
   virtual mnd_result_t DeviceInfo(uint32_t index, uint32_t *id, const char **name) = 0;
   virtual mnd_result_t DeviceString(uint32_t index, mnd_property_t prop, const char **value) = 0;

@@ -7,7 +7,20 @@ namespace monado {
 
 namespace {
 
-#define LHSYNC_MND_FNS(X)                                                                                X(create, mnd_root_create) X(destroy, mnd_root_destroy) X(count, mnd_root_get_device_count)             X(info, mnd_root_get_device_info) X(info_str, mnd_root_get_device_info_string)                          X(info_u32, mnd_root_get_device_info_u32) X(role, mnd_root_get_device_from_role)                        X(get_ref, mnd_root_get_reference_space_offset) X(origin_count, mnd_root_get_tracking_origin_count)     X(origin_name, mnd_root_get_tracking_origin_name) X(get_origin, mnd_root_get_tracking_origin_offset)    X(set_origin, mnd_root_set_tracking_origin_offset)
+#define LHSYNC_MND_FNS(X) \
+  X(create, mnd_root_create) \
+  X(destroy, mnd_root_destroy) \
+  X(update_clients, mnd_root_update_client_list) \
+  X(count, mnd_root_get_device_count) \
+  X(info, mnd_root_get_device_info) \
+  X(info_str, mnd_root_get_device_info_string) \
+  X(info_u32, mnd_root_get_device_info_u32) \
+  X(role, mnd_root_get_device_from_role) \
+  X(get_ref, mnd_root_get_reference_space_offset) \
+  X(origin_count, mnd_root_get_tracking_origin_count) \
+  X(origin_name, mnd_root_get_tracking_origin_name) \
+  X(get_origin, mnd_root_get_tracking_origin_offset) \
+  X(set_origin, mnd_root_set_tracking_origin_offset)
 
 class LibMonadoApi : public MonadoApi {
  public:
@@ -34,6 +47,7 @@ class LibMonadoApi : public MonadoApi {
     if (root_) destroy_(&root_);
     root_ = nullptr;
   }
+  bool Alive() override { return root_ && update_clients_(root_) == MND_SUCCESS; }
   mnd_result_t DeviceCount(uint32_t *n) override { return root_ ? count_(root_, n) : MND_ERROR_INVALID_OPERATION; }
   mnd_result_t DeviceInfo(uint32_t i, uint32_t *id, const char **name) override {
     return root_ ? info_(root_, i, id, name) : MND_ERROR_INVALID_OPERATION;

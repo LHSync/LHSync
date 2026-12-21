@@ -80,10 +80,8 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (a == "--autostart") {  // at login: not where it starts with the headset
-      if (StartedWithHeadset()) {
-        std::printf("lhsync-monado starts when a headset connects\n");
-        return 0;
-      }
+      // (a runtime that is up already has started its driver: serve it; without one this ends kGoneS later)
+      if (StartedWithHeadset()) until_gone = true;
       continue;
     }
     if (a == "--until-gone") {  // ends with the VR session
@@ -107,8 +105,15 @@ int main(int argc, char **argv) {
   }
 
   if (until_gone) {  // (a runtime that starts over starts it again)
-    lhsync::platform::EndpointClient running;
-    if (running.Connect(options.endpoint_name.empty() ? lhsync::platform::ControlEndpointName() : options.endpoint_name, 0.2)) return 0;
+    const std::string name = options.endpoint_name.empty() ? lhsync::platform::ControlEndpointName() : options.endpoint_name;
+    // An instance that still answers may be ending with the previous runtime: wait for it to go, then take its place.
+    for (double waited = 0;; waited += 1) {
+      lhsync::platform::EndpointClient running;
+      if (!running.Connect(name, 0.2)) break;
+      if (waited > lhsync::monado::kGoneS + lhsync::monado::MonadoHost::kRetryS) return 0;
+      running.Close();
+      sleep(1);
+    }
   }
 
   // SIGINT and SIGTERM are taken by sigwait on this thread; every thread started below inherits the mask.
