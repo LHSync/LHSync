@@ -92,11 +92,12 @@ bool LoadSettings(const std::string &dir, Settings &out, EventSink *events) {
 }
 
 bool SaveSettings(const std::string &dir, const Settings &s, EventSink *events) {
-  (void)events;
   std::string path = JoinPath(dir, kFile), text;
   JVal root;
   if (ReadFile(path, text) && (!JParse(text, root) || root.t != JVal::Obj)) RenameInvalid(path);
-  return WriteFileAtomic(path, SettingsJson(s) + "\n");
+  bool ok = WriteFileAtomic(path, SettingsJson(s) + "\n");
+  if (!ok && events) events->OnEvent(Event{0, "settings.not_saved", {FStr("path", kFile)}});
+  return ok;
 }
 
 }  // namespace lhsync

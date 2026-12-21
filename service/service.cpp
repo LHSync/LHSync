@@ -839,8 +839,9 @@ struct Service::Impl : HostPoseSink, EventSink {
     std::string path = JoinPath(dir, "LHSync-report-" + stamp + ".zip");
     std::string dump_path = JoinPath(dir, "recording-" + stamp + ".lhrec.tmp");
     ZipWriter z;
-    std::string e, text;
-    if (recorder.Dump(dump_path, &e) && ReadFile(dump_path, text)) z.Add("recording.lhrec", text);
+    std::string text;
+    if (recorder.Dump(dump_path, nullptr) && ReadFile(dump_path, text)) z.Add("recording.lhrec", text);
+    else Emit("report.no_recording", {FStr("path", platform::LogPath(dump_path))});
     std::error_code ec;
     fs::remove(U8(dump_path), ec);
     std::string log_path = JoinPath(data_dir, "lhsync.log");

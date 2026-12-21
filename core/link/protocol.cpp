@@ -117,7 +117,7 @@ bool ParseDiscoveryReply(const std::string &text, DiscoveryReply &out) {
   std::vector<std::string> t = Tokens(text);
   DiscoveryReply r;
   if (t.size() < 4 || t[0] != "QLHS" || !ToInt(t[1], r.version) || !ToInt(t[3], r.tcp_port)) return false;
-  r.serial = t[2];
+  r.serial = DecodeValue(t[2]);
   if (r.tcp_port == 0) r.tcp_port = kLinkTcpPort;
   size_t i = 4;
   if (i < t.size() && t[i].find('=') == std::string::npos) {
@@ -173,7 +173,7 @@ bool ParseHello(const std::string &line, LinkHello &out) {
     else if (k == "fw") h.fw = v;
     else if (k == "module") h.module = v;
     else if (k == "part") h.part = v;
-    else if (k == "codename") h.codename = v;
+    else if (k == "codename") h.codename = t[i].substr(k.size() + 1);  // as the manifests have it
     else if (k == "update") h.update = v == "1";
     else if (k == "input") h.input = v == "1" ? 1 : 0;
     else if (k == "nonce") h.nonce = v;

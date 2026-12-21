@@ -56,6 +56,14 @@ bool WriteFileAtomic(const std::string &path, const std::string &text) {
   return true;
 }
 
+std::FILE *OpenForWriting(const std::string &path) {
+#ifdef _WIN32
+  return _wfopen(U8(path).c_str(), L"wb");
+#else
+  return std::fopen(path.c_str(), "wb");
+#endif
+}
+
 std::string InvalidPath(const std::string &path) { return path + ".invalid"; }
 
 bool RenameInvalid(const std::string &path) {

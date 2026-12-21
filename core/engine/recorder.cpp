@@ -1,16 +1,21 @@
 #include "core/engine/recorder.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
+
+#include "core/util/files.h"
 
 namespace lhsync {
 
 namespace {
 
 const char kHeader[] = "LHSYNC-RECORDING 2\n";
+constexpr size_t kDumpBlock = 256 << 10;  // bytes Dump copies under the lock at a time
 
 std::string Stamp(double t) {
   char b[32];
@@ -38,6 +43,7 @@ struct Recorder::Impl {
     std::string key;   // the state the line sets; "" for an input line
   };
   std::deque<Line> kept;
+  uint64_t trimmed = 0;  // lines taken off the front of kept so far
   size_t bytes = 0;
   bool has_meta = false, has_rig = false;
   double meta_t = 0, rig_t = 0;
@@ -64,14 +70,15 @@ struct Recorder::Impl {
         state_lead[l.key] = l.text.substr(sp, l.text.size() - sp - 1);
       }
       kept.pop_front();
+      trimmed++;
     }
   }
 
   // The lines of states, stamped t.
-  static bool PutStates(FILE *f, const std::map<std::string, std::string> &states, double t) {
-    bool ok = true;
-    for (const auto &kv : states) ok = ok && Put(f, Stamp(t) + kv.second + "\n");
-    return ok;
+  static std::string States(const std::map<std::string, std::string> &states, double t) {
+    std::string out;
+    for (const auto &kv : states) out += Stamp(t) + kv.second + "\n";
+    return out;
   }
 };
 
@@ -112,7 +119,7 @@ void Recorder::WriteState(double t, const std::string &key, const std::string &l
 bool Recorder::Open(const std::string &path, std::string *error) {
   std::lock_guard<std::mutex> g(impl_->m);
   if (impl_->file) fclose(impl_->file);
-  impl_->file = fopen(path.c_str(), "wb");
+  impl_->file = OpenForWriting(path);
   if (!impl_->file) {
     impl_->path.clear();
     if (error) *error = "cannot open " + path;
@@ -122,7 +129,7 @@ bool Recorder::Open(const std::string &path, std::string *error) {
   Put(impl_->file, kHeader);
   if (impl_->has_meta) Put(impl_->file, MetaRecord(impl_->meta_t, impl_->meta));
   if (impl_->has_rig) Put(impl_->file, RigRecord(impl_->rig_t, impl_->rig));
-  if (!impl_->kept.empty()) Impl::PutStates(impl_->file, impl_->state_now, impl_->kept.back().t);
+  if (!impl_->kept.empty()) Put(impl_->file, Impl::States(impl_->state_now, impl_->kept.back().t));
   return true;
 }
 
@@ -144,17 +151,32 @@ std::string Recorder::path() const {
 }
 
 bool Recorder::Dump(const std::string &path, std::string *error) const {
-  std::lock_guard<std::mutex> g(impl_->m);
-  FILE *f = fopen(path.c_str(), "wb");
+  FILE *f = OpenForWriting(path);
   if (!f) {
     if (error) *error = "cannot open " + path;
     return false;
   }
-  bool ok = Put(f, kHeader);
-  if (impl_->has_meta) ok = ok && Put(f, MetaRecord(impl_->meta_t, impl_->meta));
-  if (impl_->has_rig) ok = ok && Put(f, RigRecord(impl_->rig_t, impl_->rig));
-  if (!impl_->kept.empty()) ok = ok && Impl::PutStates(f, impl_->state_lead, impl_->kept.front().t);
-  for (const Impl::Line &l : impl_->kept) ok = ok && Put(f, l.text);
+  // The file is written outside the lock, which the pose threads take: a block of lines at a time is copied under it.
+  std::string block = kHeader;
+  uint64_t next, end;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    if (impl_->has_meta) block += MetaRecord(impl_->meta_t, impl_->meta);
+    if (impl_->has_rig) block += RigRecord(impl_->rig_t, impl_->rig);
+    if (!impl_->kept.empty()) block += Impl::States(impl_->state_lead, impl_->kept.front().t);
+    next = impl_->trimmed;
+    end = next + impl_->kept.size();
+  }
+  bool ok = Put(f, block);
+  while (ok && next < end) {
+    block.clear();
+    {
+      std::lock_guard<std::mutex> g(impl_->m);
+      next = std::max(next, impl_->trimmed);
+      for (; next < end && block.size() < kDumpBlock; next++) block += impl_->kept[(size_t)(next - impl_->trimmed)].text;
+    }
+    ok = Put(f, block);
+  }
   ok = fclose(f) == 0 && ok;
   if (!ok && error) *error = "write failed: " + path;
   return ok;
