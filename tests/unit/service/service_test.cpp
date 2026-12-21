@@ -387,6 +387,54 @@ TEST_CASE("service: a module of the data folder's modules folder: its version, i
   svc2.Stop();
 }
 
+TEST_CASE("service: a headset part LHSync does not install is never old") {
+  std::string dir = TempDir("external"), ep = Endpoint("external");
+  FakeHeadset hs;
+  FakeHeadsetConfig cfg;
+  cfg.serial = kHeadsetSerial;
+  cfg.model = "Other Headset";  // in no module
+  cfg.part = "0.0.1";
+  std::string err;
+  REQUIRE_MESSAGE(hs.Start(cfg, &err), err);
+  FakeHost host(Streamed());
+  Service svc(host, Options(dir, ep, hs.udp_port()));
+  REQUIRE(svc.Start(&err));
+  Client c;
+  REQUIRE(c.Connect(ep));
+  REQUIRE(c.WaitFor([&] { return c.HasEvent("link.hello"); }, 10));
+  CHECK_FALSE(WaitWarning(c, "part_old", 1.5));
+  CHECK(c.status.get("headset")->get("part")->s == "0.0.1");
+  CHECK(c.status.get("headset")->get("ships")->s == "");
+  svc.Stop();
+}
+
+TEST_CASE("service: the status names the chosen headset at once, connected or not") {
+  std::string dir = TempDir("choice"), ep = Endpoint("choice");
+  FakeHeadset hs;
+  int udp = StartHeadset(hs);
+  FakeHost host(Streamed());
+  Service svc(host, Options(dir, ep, udp));
+  std::string err;
+  REQUIRE(svc.Start(&err));
+  Client c;
+  REQUIRE(c.Connect(ep));
+  const std::string id = DeviceId(kHeadsetSerial);
+  auto choice = [&] {
+    const JVal *h = c.status.get("headset");
+    const JVal *v = h ? h->get("choice") : nullptr;
+    return v ? v->s : std::string("-");
+  };
+  REQUIRE(c.WaitFor([&] { return c.HasEvent("link.hello"); }, 10));
+  CHECK(choice() == "");
+  CHECK(ReplyOk(c.Command("choose_headset", "\"headset\":\"" + id + "\"")));
+  CHECK(c.WaitFor([&] { return choice() == id; }, 3));
+  CHECK(ReplyOk(c.Command("choose_headset", "\"headset\":\"0badf00d\"")));  // one that is off: the link drops
+  CHECK(c.WaitFor([&] { return choice() == "0badf00d"; }, 3));
+  CHECK(ReplyOk(c.Command("choose_headset", "\"headset\":\"auto\"")));
+  CHECK(c.WaitFor([&] { return choice() == ""; }, 3));
+  svc.Stop();
+}
+
 TEST_CASE("service: link loss and a new search; Host::Start once per session") {
   std::string dir = TempDir("link_loss"), ep = Endpoint("link_loss");
   FakeHeadset hs;

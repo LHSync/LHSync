@@ -58,6 +58,7 @@ struct LinkStatus {
   std::string serial;          // from the hello; kept in memory only
   std::string id, model, firmware, part, module, codename;
   std::string picked_by;
+  std::string choice;          // headset id chosen for the current streamer; "" automatic
   // Link error: the part's fault (its last E line with a code, until its camera reader starts or a frame arrives), or
   // a calibration payload not used.
   std::string error_code, error_text;

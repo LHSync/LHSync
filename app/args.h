@@ -21,8 +21,7 @@ bool ParseAppArgs(int argc, char **argv, bool write_icon, AppArgs &a);
 int AppUsage(const char *exe, bool write_icon);
 // The page model of a --fixture file. false: the error went to stderr.
 bool LoadFixtureFile(const std::string &path, pages::PageModel &model);
-// Host options with the control client (control), the adb, the built-in modules of the payload root and the modules
-// folder.
-ServiceHost::Options AppHostOptions(bool control, const std::string &payload_root);
+// Host options with the control endpoint, the adb, the built-in modules of the payload root and the modules folder.
+ServiceHost::Options AppHostOptions(const std::string &payload_root);
 
 }  // namespace lhsync

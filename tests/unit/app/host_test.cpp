@@ -178,19 +178,17 @@ TEST_CASE("without a service the model holds the reason; with a status it is emp
   h.Stop();
 }
 
-TEST_CASE("--modules host: no control client, setup rows active on the Modules tab only") {
+TEST_CASE("without a service: commands go nowhere, setup rows are active on the Modules tab only") {
   Opened opened;
   ServiceHost::Options o = Opts("", "http://127.0.0.1:9", opened);
-  o.control = false;
   ServiceHost h(o);
-  CHECK(h.control() == nullptr);
   h.Start();
   h.ShowingTab(pages::kTabStatus, true);
   h.Poll();
   CHECK_FALSE(h.Model().setup.adb_found);  // no adb in the options
   Command c;
   c.kind = Command::Realign;
-  h.OnCommand(c);  // no control client: ignored
+  h.OnCommand(c);  // no service: ignored
   c.kind = Command::SetupPcInstall;
   h.OnCommand(c);  // rows for this computer: ignored
   h.ShowingTab(pages::kTabModules, true);

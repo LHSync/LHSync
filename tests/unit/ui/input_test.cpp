@@ -177,6 +177,62 @@ TEST_CASE("settings: the address box of the Headset expander sets hosts") {
   CHECK(c[0].value == "[]");
 }
 
+TEST_CASE("settings: the headset row and its choice follow the status message's choice") {
+  PageModel m = Fixture("status_aligned.json");
+  PageApp app;
+  app.ui.tab = lhsync::pages::kTabSettings;
+  app.ui.headset_open = true;
+  auto selected = [&] {
+    RecordingCanvas rc = Rec();
+    lhsync::ui::Scene scene = app.Build(m, rc);
+    std::string out;
+    for (auto &w : scene.List(lhsync::ui::Scene::Content))
+      if (auto *r = dynamic_cast<const lhsync::ui::RadioRow *>(w.get()))
+        if (r->selected) out += r->action + ";";
+    return out;
+  };
+  CHECK(selected() == "cmd:choose_headset:auto;");
+  m.status.headset_choice = "28bab817";
+  CHECK(selected() == "cmd:choose_headset:28bab817;");
+  RecordingCanvas rc = Rec();
+  Render(rc, app, m);
+  int shown = 0;
+  for (auto &op : rc.ops()) shown += op.kind == DrawOp::Text && op.text == "Quest Pro, 28bab817";
+  CHECK(shown == 2);  // the row's value and its radio row
+  // A chosen headset the search has not found: not "Automatic".
+  m.status.headset_choice = "0badf00d";
+  CHECK(selected().empty());
+  Render(rc, app, m);
+  CHECK(rc.FindText("0badf00d") != nullptr);
+}
+
+TEST_CASE("settings: the address box takes input only while the service answers") {
+  PageModel m;
+  PageApp app;
+  for (auto &s : lhsync::pages::PreviewSamples("2.0.0"))
+    if (s.name == "settings_headset_open") {
+      m = s.model;
+      app.ui = s.ui;
+    }
+  RecordingCanvas rc = Rec();
+  // Before the first status the saved addresses are not known: the box does not open on an empty text.
+  PageModel early = m;
+  early.status = lhsync::pages::StatusModel();
+  early.status.candidates = m.status.candidates;
+  ClickAt(app, early, 900, 666);
+  CHECK(app.ui.focus.empty());
+  CHECK(app.ui.text.count("hosts") == 0);
+  // The service goes while the user types: Enter keeps the text, as Save is off.
+  ClickAt(app, m, 900, 666);
+  REQUIRE(app.ui.focus == "hosts");
+  app.TypeText("192.168.1.60");
+  m.not_responding = true;
+  CHECK(app.KeyDown(m, rc, Key::Enter).empty());
+  CHECK(app.ui.text["hosts"].find("192.168.1.60") != std::string::npos);
+  m.not_responding = false;
+  CHECK(app.KeyDown(m, rc, Key::Enter).size() == 1);
+}
+
 TEST_CASE("modules: install, text box with keys, the modules folder") {
   PageModel m;
   for (auto &s : lhsync::pages::PreviewSamples("2.0.0"))

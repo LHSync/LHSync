@@ -18,7 +18,6 @@ class ServiceHost : public AppHost {
  public:
   struct Options {
     std::string app_version;
-    bool control = true;              // false: no control client (--setup)
     std::string endpoint;             // control endpoint name
     setup::SetupRunner::Options setup;
     std::string api_base = kGitHubApi;

@@ -137,7 +137,7 @@ bool StartConsoleScript(const std::string &script, const std::string &working_di
     if (exe.empty()) continue;
     return StartDetached(exe, t.args, working_dir, nullptr, error);
   }
-  if (error) *error = "no terminal program found (gnome-terminal, konsole, ptyxis, xfce4-terminal, kitty, alacritty, foot, ghostty, wezterm, xterm)";
+  if (error) *error = "no known terminal program: install konsole, gnome-terminal or xterm";
   return false;
 }
 

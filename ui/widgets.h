@@ -69,9 +69,10 @@ class CardRow : public Widget {
   std::string title;
   std::string description;
   float description_right = 0;  // > 0: description text right of this x is not drawn
+  // Right-aligned at value_right. Without room beside the title it replaces the description.
   std::string value;
   Color value_color;
-  float value_right;          // right edge of the value text
+  float value_right;
 };
 
 // Card row with a chevron and content rows of 48 under it when open.

@@ -24,6 +24,18 @@ double N(const JVal *v, const char *k) {
   return (c && c->t == JVal::Num) ? c->n : kNone;
 }
 
+// Fields the engine sends as -1 while it has no value.
+double NotNegative(const JVal *v, const char *k) {
+  double d = N(v, k);
+  return d < 0 ? kNone : d;
+}
+
+// Fields the engine sends as 0 while it has no value.
+double Positive(const JVal *v, const char *k) {
+  double d = N(v, k);
+  return d > 0 ? d : kNone;
+}
+
 int I(const JVal *v, const char *k, int def) {
   double d = N(v, k);
   return Has(d) ? (int)d : def;
@@ -59,7 +71,7 @@ StatusModel ParseStatus(const JVal &msg) {
   s.part_ships = S(hs, "ships");
   s.part_updatable = B(hs, "updatable", false);
   s.part_update = S(hs, "update");
-  s.picked_by = S(hs, "picked_by");
+  s.headset_choice = S(hs, "choice");
   if (hs)
     if (const JVal *c = hs->get("candidates"))
       if (c->t == JVal::Arr)
@@ -68,12 +80,12 @@ StatusModel ParseStatus(const JVal &msg) {
 
   const JVal *link = Obj(msg, "link");
   s.link_state = S(link, "state");
-  s.rtt_ms = N(link, "rtt_ms");
+  s.rtt_ms = Positive(link, "rtt_ms");
   s.cameras_used = I(link, "cameras_used", -1);
   s.camera_fps = N(link, "camera_fps");
   s.spots_per_s = N(link, "spots_per_s");
   s.sightings_per_s = N(link, "sightings_per_s");
-  s.frame_age_s = N(link, "frame_age_s");
+  s.frame_age_s = NotNegative(link, "frame_age_s");
   s.head = S(link, "head");
   s.head_s = N(link, "head_s");
   if (link)
@@ -97,8 +109,8 @@ StatusModel ParseStatus(const JVal &msg) {
         si.generation = I(&e, "generation", 0);
         si.channel = I(&e, "channel", 0);
         si.support = N(&e, "support");
-        si.seen_s = N(&e, "seen_s");
-        si.distance_m = N(&e, "distance_m");
+        si.seen_s = NotNegative(&e, "seen_s");
+        si.distance_m = Positive(&e, "distance_m");
         s.stations.push_back(si);
       }
 
@@ -107,9 +119,9 @@ StatusModel ParseStatus(const JVal &msg) {
   s.locked = B(al, "locked", false);
   s.paused = B(al, "paused", false);
   s.yaw_deg = N(al, "yaw_deg");
-  s.median_deg = N(al, "median_deg");
+  s.median_deg = NotNegative(al, "median_deg");
   s.sightings = N(al, "sightings");
-  s.since_s = N(al, "since_s");
+  s.since_s = NotNegative(al, "since_s");
   s.settling_cm = N(al, "settling_cm");
   if (al)
     if (const JVal *t = al->get("t"))

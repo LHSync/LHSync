@@ -121,7 +121,9 @@ bool HeadsetLink::Write(const std::string &data) {
 
 LinkStatus HeadsetLink::Status() const {
   std::lock_guard<std::mutex> g(m_);
-  return st_;
+  LinkStatus st = st_;
+  st.choice = registry_.Choice(streamer_);
+  return st;
 }
 
 void HeadsetLink::Remembered(bool *any, bool *with_streamer) const {

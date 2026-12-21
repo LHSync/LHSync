@@ -22,7 +22,7 @@ StateView StateOf(const PageModel &m) {
   StateView v;
   const StatusModel &s = m.status;
   std::string code = s.state;
-  if (m.not_responding || !s.received) code = m.no_service.empty() ? "not_responding" : m.no_service;
+  if (!m.Live()) code = m.no_service.empty() ? "not_responding" : m.no_service;
   if (code == "host_off" && m.setup.monado_enabled) code = "host_off_monado";
   if (code == "acquiring" && s.head == "still") code = "acquiring_still";
   if (code == "acquiring" && s.head == "frozen") code = "acquiring_frozen";
@@ -171,7 +171,7 @@ void PageApp::Wheel(const PageModel &m, Canvas &measure, float notches) {
   ui.scroll[ui.tab] = scene.scroll.offset;
 }
 
-std::vector<Command> PageApp::KeyDown(const PageModel &, Canvas &, Key key) {
+std::vector<Command> PageApp::KeyDown(const PageModel &m, Canvas &, Key key) {
   if (key == Key::Escape) {
     if (!ui.dialog.empty()) ui.dialog.clear();
     else ui.focus.clear();
@@ -199,7 +199,7 @@ std::vector<Command> PageApp::KeyDown(const PageModel &, Canvas &, Key key) {
     case Key::Enter:
       if (ui.focus.compare(0, 4, "ssh.") == 0 && !Trim(t).empty())
         return Activate("cmd:setup_ssh_install:" + ui.focus.substr(4));
-      if (ui.focus == "hosts") return Activate("hosts:save");
+      if (ui.focus == "hosts" && m.Live()) return Activate("hosts:save");
       break;
     default:
       break;
