@@ -119,6 +119,13 @@ bool StartConsoleScript(const std::string &script, const std::string &working_di
       {"x-terminal-emulator", {"-e", "sh", "-c", body}},
       {"gnome-terminal", {"--", "sh", "-c", body}},
       {"konsole", {"-e", "sh", "-c", body}},
+      {"ptyxis", {"--", "sh", "-c", body}},
+      {"xfce4-terminal", {"-x", "sh", "-c", body}},
+      {"kitty", {"sh", "-c", body}},
+      {"alacritty", {"-e", "sh", "-c", body}},
+      {"foot", {"sh", "-c", body}},
+      {"ghostty", {"-e", "sh", "-c", body}},
+      {"wezterm", {"start", "--", "sh", "-c", body}},
       {"xterm", {"-e", "sh", "-c", body}},
   };
   for (const Term &t : terms) {
@@ -126,7 +133,7 @@ bool StartConsoleScript(const std::string &script, const std::string &working_di
     if (exe.empty()) continue;
     return StartDetached(exe, t.args, working_dir, nullptr, error);
   }
-  if (error) *error = "no terminal program found";
+  if (error) *error = "no terminal program found (gnome-terminal, konsole, ptyxis, xfce4-terminal, kitty, alacritty, foot, ghostty, wezterm, xterm)";
   return false;
 }
 
