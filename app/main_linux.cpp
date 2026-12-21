@@ -103,31 +103,21 @@ struct WindowRules {
   }
 };
 
-std::string PayloadRoot() {
-  std::string exe_dir = platform::ExecutableDir();
-  std::string root = setup::FindPayloadRoot(exe_dir);
-  if (!root.empty()) return root;
-  std::error_code ec;
-  std::filesystem::path share = std::filesystem::path(exe_dir) / ".." / "share" / "lhsync";
-  if (std::filesystem::is_directory(share / "lhsync", ec)) return std::filesystem::weakly_canonical(share, ec).string();
-  return std::string();
-}
-
-// <payload root>/fonts becomes LHSYNC_FONT_DIR, the canvas's first font folder, when LHSYNC_FONT_DIR is unset or empty
-// and that folder exists.
+// Sets LHSYNC_FONT_DIR, the canvas's first font folder, to <payload root>/fonts unless it names an existing folder. The
+// folder it names can be gone: lhsync-monado passes on the variable of the AppImage that started it.
 void UsePayloadFonts() {
-  const char *env = std::getenv("LHSYNC_FONT_DIR");
-  if (env && *env) return;
-  std::string root = PayloadRoot();
-  if (root.empty()) return;
   std::error_code ec;
+  const char *env = std::getenv("LHSYNC_FONT_DIR");
+  if (env && std::filesystem::is_directory(env, ec)) return;
+  std::string root = setup::FindPayloadRoot(platform::ExecutableDir());
+  if (root.empty()) return;
   std::filesystem::path fonts = std::filesystem::path(root) / "fonts";
   if (std::filesystem::is_directory(fonts, ec)) setenv("LHSYNC_FONT_DIR", fonts.string().c_str(), 1);
 }
 
-ServiceHost::Options HostOptions(bool control) {
-  std::string root = PayloadRoot();
-  ServiceHost::Options o = AppHostOptions(control, root);
+ServiceHost::Options HostOptions() {
+  std::string root = setup::FindPayloadRoot(platform::ExecutableDir());
+  ServiceHost::Options o = AppHostOptions(root);
   o.setup.pc_rows = true;
   o.setup.pc = setup::PcInstallOptionsFromEnv(root);
   return o;
@@ -170,8 +160,7 @@ int main(int argc, char **argv) {
     return rules.Run(pages::kTabStatus);
   }
 
-  bool setup_only = a.mode == "modules";
-  ServiceHost host(HostOptions(!setup_only));
+  ServiceHost host(HostOptions());
   rules.host = &host;
   rules.service = &host;
   rules.server = a.mode == "server";
@@ -181,7 +170,7 @@ int main(int argc, char **argv) {
       if (m.Setting("show_window_on_start", true)) rules.show_on_first_status = true;
     };
   host.Start();
-  int rc = rules.Run(setup_only ? pages::kTabModules : pages::kTabStatus);
+  int rc = rules.Run(a.mode == "modules" ? pages::kTabModules : pages::kTabStatus);
   host.Stop();
   return rc;
 }

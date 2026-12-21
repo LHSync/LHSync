@@ -1,4 +1,4 @@
-// Host of a fixed page model (--fixture, --setup).
+// Host of a fixed page model (--fixture).
 #pragma once
 #include <utility>
 

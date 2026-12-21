@@ -101,3 +101,25 @@ TEST_CASE("widgets: hits, hover, disabled") {
   sc.Add<StateIcon>(Scene::Content, StateIcon::Progress, 84.0f, 192.0f, true);
   CHECK(sc.Animated());
 }
+
+TEST_CASE("text box: the caret stays in the box when the text is longer") {
+  RecordingCanvas rc = Rec();
+  Rect box{100, 10, 200, 44};
+  const std::string text(60, 'x');  // 600 wide
+  for (size_t caret : {(size_t)0, text.size() / 2, text.size()}) {
+    rc.Reset();
+    TextBox t(box, "a", text, "", caret, "focus:a");
+    DrawState st;
+    st.focus = "a";
+    t.Draw(rc, st);
+    const DrawOp *line = nullptr;
+    for (auto &op : rc.ops())
+      if (op.kind == DrawOp::Line && op.width == 1.5f) line = &op;
+    REQUIRE(line);
+    CHECK(line->x >= box.x);
+    CHECK(line->x <= box.Right() - 2);
+    const DrawOp *shown = rc.FindText(text);
+    REQUIRE(shown);
+    CHECK(line->x == doctest::Approx(shown->x + 10.0f * (float)caret));
+  }
+}

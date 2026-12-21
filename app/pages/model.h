@@ -40,7 +40,8 @@ struct StatusModel {
 
   std::string hmd_model, streamer;
 
-  std::string headset_model, headset_id, headset_address, firmware, part_version, picked_by;
+  std::string headset_model, headset_id, headset_address, firmware, part_version;
+  std::string headset_choice;  // id of the headset chosen for the streamer (headset.choice); empty: automatic
   std::string part_ships;  // version the headset's module installs (headset.ships); empty without a module
   bool part_updatable = false;  // the connected part updates itself on update_headset (headset.updatable)
   std::string part_update;      // the part's last update line (headset.update); empty: none
@@ -150,6 +151,8 @@ struct PageModel {
   // Applies one protocol message (one JSON object). false when the text is no JSON object.
   bool ApplyMessage(const std::string &json_line);
   void ApplyMessage(const JVal &msg);
+  // true while the service answers.
+  bool Live() const { return status.received && !not_responding; }
   // Value of a boolean setting; def when the status carries none.
   bool Setting(const char *key, bool def) const;
 };

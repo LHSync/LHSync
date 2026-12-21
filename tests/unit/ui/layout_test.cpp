@@ -408,6 +408,36 @@ TEST_CASE("modules: the rows for this computer say what the setting waits for an
   CHECK(rc.FindText("vrpathreg not found: openvrpaths.vrpath names no runtime") != nullptr);
 }
 
+TEST_CASE("modules: a long reason is readable: on its own line, its end shown, clear of the title and the controls") {
+  const std::string reason = "remote couldn't create file: No space left on device";
+  const std::string push = "adb: error: failed to copy 'C:\\Users\\someone\\AppData\\Local\\Programs\\LHSync\\headset-parts\\"
+                           "LHSync-quest.zip' to '/data/local/tmp/lhsync-module.zip': " + reason;
+  PageModel failed, ssh;
+  for (auto &s : lhsync::pages::PreviewSamples("2.0.0")) {
+    if (s.name == "modules_failed") failed = s.model;
+    if (s.name == "modules_no_headset") ssh = s.model;
+  }
+  failed.setup.install_output = push;
+  ssh.setup.ssh_id = "frame";
+  ssh.setup.ssh_state = lhsync::pages::StepState::Failed;
+  ssh.setup.ssh_text = "ssh: connect to host 192.168.1.20 port 22: Connection refused, and more words than the row has room for";
+  for (PageModel *m : {&failed, &ssh}) {
+    PageApp app;
+    app.ui.tab = lhsync::pages::kTabModules;
+    RecordingCanvas rc = Rec();
+    Render(rc, app, *m);
+    CHECK(TextsOnEachOther(rc) == "");
+    for (auto &op : rc.ops())
+      if (op.kind == DrawOp::Text && op.align == Align::Right)
+        CHECK_MESSAGE(op.x - rc.MeasureText(op.text, op.type) >= 56, op.text);
+    if (m == &failed) {
+      const DrawOp *r = rc.FindText(reason);
+      REQUIRE(r);
+      CHECK(r->type == Type::Caption);
+    }
+  }
+}
+
 TEST_CASE("status: the report row says where the last report went") {
   PageModel m = Fixture("status_aligned.json");
   PageApp app;

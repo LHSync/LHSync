@@ -567,7 +567,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     }
     if (mode == ActivationMode::Linked) {
       const Module *m = ModuleForHeadset(modules, ls.codename, ls.model);
-      if (m) in.ships = m->version;
+      if (m && m->Installable()) in.ships = m->version;
       if (!ls.part.empty() && !in.ships.empty() && VersionLess(ls.part, in.ships)) in.warnings.push_back("part_old");
     }
     // No level source: the cameras level with three stations or more, the gravity filter with an open IMU source, and

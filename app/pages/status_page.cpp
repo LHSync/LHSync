@@ -55,7 +55,7 @@ float BuildStatusPage(PageContext &c) {
   float pause_x = kContentRight - kPauseWidth;
   float realign_x = pause_x - kControlGap - kRealignWidth;
   line.clip_right = realign_x - kRowControlGap;
-  bool live = s.received && !m.not_responding;
+  bool live = m.Live();
   bool off = v.code == "no_hmd" || v.code == "lighthouse_hmd" || v.code == "disabled";
   sc.Add<Button>(Scene::Content, Rect{realign_x, kStateButtonY + dy, kRealignWidth, kButtonHeight},
                  Str("button.realign"), Button::OnPage, "cmd:realign", live && !off);

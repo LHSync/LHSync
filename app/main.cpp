@@ -106,9 +106,7 @@ struct WindowRules {
   }
 };
 
-ServiceHost::Options HostOptions(bool control) {
-  return AppHostOptions(control, setup::FindPayloadRoot(platform::ExecutableDir()));
-}
+ServiceHost::Options HostOptions() { return AppHostOptions(setup::FindPayloadRoot(platform::ExecutableDir())); }
 
 }  // namespace
 
@@ -163,8 +161,7 @@ int main(int argc, char **argv) {
     return rules.Run(pages::kTabStatus);
   }
 
-  bool setup_only = a.mode == "modules";
-  ServiceHost host(HostOptions(!setup_only));
+  ServiceHost host(HostOptions());
   rules.host = &host;
   rules.service = &host;
   rules.server = a.mode == "server";
@@ -174,7 +171,7 @@ int main(int argc, char **argv) {
       if (m.Setting("show_window_on_start", true)) ShowAppWindow(g_hwnd.load(), false);
     };
   host.Start();
-  int rc = rules.Run(setup_only ? pages::kTabModules : pages::kTabStatus);
+  int rc = rules.Run(a.mode == "modules" ? pages::kTabModules : pages::kTabStatus);
   host.Stop();
   return rc;
 }

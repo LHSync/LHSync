@@ -32,17 +32,13 @@ void FixtureHost::OnCommand(const Command &c) {
       if (!c.on && s.state == "paused") s.state = "aligned";
       break;
     case Command::ChooseHeadset:
-      if (c.id == "auto") {
-        s.picked_by = "peers";
-      } else {
-        for (auto &cd : s.candidates)
-          if (cd.id == c.id) {
-            s.headset_model = cd.model;
-            s.headset_id = cd.id;
-            s.headset_address = cd.address;
-            s.picked_by = "choice";
-          }
-      }
+      s.headset_choice = c.id == "auto" ? "" : c.id;
+      for (auto &cd : s.candidates)
+        if (cd.id == c.id) {
+          s.headset_model = cd.model;
+          s.headset_id = cd.id;
+          s.headset_address = cd.address;
+        }
       break;
     case Command::SetupChooseDevice:
       model_.setup.chosen_serial = c.id;

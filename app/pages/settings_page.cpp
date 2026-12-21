@@ -30,7 +30,7 @@ const ToggleSpec kToggles[] = {
 float BuildSettingsPage(PageContext &c) {
   const PageModel &m = c.m;
   const StatusModel &s = m.status;
-  bool live = s.received && !m.not_responding;
+  bool live = m.Live();
   bool monado = m.host == "monado";
   float y = kContentTop;
 
@@ -70,13 +70,17 @@ float BuildSettingsPage(PageContext &c) {
 
   // Headset choice.
   {
-    bool chosen = s.picked_by == "choice" && !s.headset_id.empty();
+    const std::string &choice = s.headset_choice;
+    std::string choice_model;
+    for (const Candidate &cd : s.candidates)
+      if (cd.id == choice) choice_model = cd.model;
     int n = 1 + (int)s.candidates.size();
     Expander &e = c.scene.Add<Expander>(Scene::Content, RowBox(c, y), Str("setting.headset"), n, c.ui.headset_open);
     e.action = "expand:headset";
     e.footer = kExpanderFooterHeight;
-    e.value = chosen ? StrFill("setting.headset.candidate", {{"model", OrNone(s.headset_model)}, {"id", s.headset_id}})
-                     : std::string(Str("setting.headset.auto"));
+    e.value = choice.empty()         ? std::string(Str("setting.headset.auto"))
+              : choice_model.empty() ? choice
+                                     : StrFill("setting.headset.candidate", {{"model", choice_model}, {"id", choice}});
     if (e.open) {
       // Footer: the addresses the search asks directly (the setting `hosts`).
       {
@@ -93,10 +97,11 @@ float BuildSettingsPage(PageContext &c) {
                                               Str("setting.headset.address.placeholder"),
                                               c.ui.focus == "hosts" ? c.ui.caret : text.size(), "focus:hosts");
         box_w.has_focus = c.ui.focus == "hosts";
+        box_w.enabled = live;
         c.scene.Add<Button>(Scene::Content, b, t, Button::OnCard, "hosts:save", live);
       }
       Rect r0{e.box.x, e.RowTop(0), e.box.w, kExpanderRowHeight};
-      RadioRow &a = c.scene.Add<RadioRow>(Scene::Content, r0, Str("setting.headset.auto"), "", !chosen,
+      RadioRow &a = c.scene.Add<RadioRow>(Scene::Content, r0, Str("setting.headset.auto"), "", choice.empty(),
                                           "cmd:choose_headset:auto");
       a.enabled = live;
       for (size_t i = 0; i < s.candidates.size(); i++) {
@@ -104,7 +109,7 @@ float BuildSettingsPage(PageContext &c) {
         Rect r{e.box.x, e.RowTop((int)i + 1), e.box.w, kExpanderRowHeight};
         RadioRow &rr = c.scene.Add<RadioRow>(
             Scene::Content, r, StrFill("setting.headset.candidate", {{"model", OrNone(cd.model)}, {"id", cd.id}}),
-            cd.address, chosen && cd.id == s.headset_id, "cmd:choose_headset:" + cd.id);
+            cd.address, !choice.empty() && cd.id == choice, "cmd:choose_headset:" + cd.id);
         rr.enabled = live;
       }
     }

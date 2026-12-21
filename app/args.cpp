@@ -66,10 +66,9 @@ bool LoadFixtureFile(const std::string &path, pages::PageModel &model) {
   return true;
 }
 
-ServiceHost::Options AppHostOptions(bool control, const std::string &payload_root) {
+ServiceHost::Options AppHostOptions(const std::string &payload_root) {
   ServiceHost::Options o;
   o.app_version = LHSYNC_VERSION;
-  o.control = control;
   o.endpoint = platform::ControlEndpointName();
   o.setup.adb_exe = setup::FindAdb(payload_root);
   o.setup.builtin = setup::BuiltinModulesAt(payload_root, LHSYNC_VERSION);

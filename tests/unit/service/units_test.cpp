@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "app/pages/model.h"
 #include "core/rig/registry.h"
 #include "core/util/files.h"
 #include "core/util/json.h"
@@ -344,6 +345,43 @@ TEST_CASE("status message: fields; the file form holds ids and log addresses") {
   CHECK(file.find("203.0.113.7") == std::string::npos);
   CHECK(file.find("<public>:5000") != std::string::npos);
   CHECK(file.find("8a1b2c3d") != std::string::npos);
+}
+
+TEST_CASE("status message: the page shows no number the engine does not have") {
+  StatusInput in;
+  StationStatus unseen, seen;
+  unseen.serial = "8a1b2c3d";
+  seen.serial = "9b2c3d4e";
+  seen.seen_s = 0.2;
+  in.engine.stations = {unseen, seen};
+  auto page = [&] {
+    JVal v;
+    REQUIRE(JParse(StatusJson(in, false), v));
+    return pages::ParseStatus(v);
+  };
+  // No camera frame, no clock round trip, no alignment.
+  pages::StatusModel m = page();
+  REQUIRE(m.stations.size() == 2);
+  CHECK_FALSE(pages::Has(m.stations[0].seen_s));
+  CHECK(m.stations[1].seen_s == doctest::Approx(0.2));
+  CHECK_FALSE(pages::Has(m.stations[1].distance_m));
+  CHECK_FALSE(pages::Has(m.frame_age_s));
+  CHECK_FALSE(pages::Has(m.rtt_ms));
+  CHECK_FALSE(pages::Has(m.median_deg));
+  CHECK_FALSE(pages::Has(m.since_s));
+
+  in.engine.has = true;
+  in.engine.frame_age_s = 0;
+  in.engine.rtt_ms = 3.5;
+  in.engine.median_deg = 0;
+  in.engine.since_s = 0;
+  in.engine.stations[1].distance_m = 2.4;
+  m = page();
+  CHECK(m.stations[1].distance_m == doctest::Approx(2.4));
+  CHECK(m.frame_age_s == 0);
+  CHECK(m.rtt_ms == doctest::Approx(3.5));
+  CHECK(m.median_deg == 0);
+  CHECK(m.since_s == 0);
 }
 
 TEST_CASE("recordings: the oldest give way by count and by size, the newest stays") {

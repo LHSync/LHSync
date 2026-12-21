@@ -16,11 +16,9 @@ using pages::Command;
 
 ServiceHost::ServiceHost(Options options) : opt_(std::move(options)) {
   model_.app_version = opt_.app_version;
-  if (opt_.control) {
-    ControlClient::Options co;
-    co.endpoint = opt_.endpoint;
-    control_ = std::make_unique<ControlClient>(co);
-  }
+  ControlClient::Options co;
+  co.endpoint = opt_.endpoint;
+  control_ = std::make_unique<ControlClient>(co);
   setup_ = std::make_unique<setup::SetupRunner>(opt_.setup);
   model_.setup.adb_found = !opt_.setup.adb_exe.empty();
 }
@@ -28,12 +26,12 @@ ServiceHost::ServiceHost(Options options) : opt_(std::move(options)) {
 ServiceHost::~ServiceHost() { Stop(); }
 
 void ServiceHost::Start() {
-  if (control_) control_->Start();
+  control_->Start();
   setup_->Start();
 }
 
 void ServiceHost::Stop() {
-  if (control_) control_->Stop();
+  control_->Stop();
   setup_->Stop();
   if (update_thread_.joinable()) update_thread_.join();
 }
@@ -56,7 +54,7 @@ std::string DataFile(const std::string &dir, const char *name) {
 
 void ServiceHost::OnCommand(const Command &c) {
   if (pages::IsServiceCommand(c)) {
-    if (control_) control_->Send(c);
+    control_->Send(c);
     return;
   }
   switch (c.kind) {
@@ -130,8 +128,7 @@ void ServiceHost::StartUpdateCheck() {
 }
 
 bool ServiceHost::Poll() {
-  bool changed = false;
-  if (control_) changed |= control_->Poll(model_);
+  bool changed = control_->Poll(model_);
   changed |= setup_->Poll(model_.setup);
 #ifdef __linux__
   bool rows = setup_->pc_rows_shown();
@@ -141,8 +138,7 @@ bool ServiceHost::Poll() {
   }
 #endif
   // While no service answers, the reason is read every 2 s.
-  bool silent = !model_.status.received || model_.not_responding;
-  if (!silent) {
+  if (model_.Live()) {
     if (!model_.no_service.empty()) {
       model_.no_service.clear();
       changed = true;

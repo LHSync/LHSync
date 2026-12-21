@@ -61,6 +61,17 @@ void IconView::Draw(Canvas &cv, const DrawState &) const { DrawIcon(cv, icon, cx
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+namespace {
+
+// Shortens a command's error text to width from the front, one part ("adb: ", "error: ") at a time. The reason is the last
+// part.
+std::string Reason(Canvas &cv, std::string text, Type type, float width) {
+  for (size_t p; cv.MeasureText(text, type) > width && (p = text.find(": ")) != std::string::npos;) text.erase(0, p + 2);
+  return text;
+}
+
+}  // namespace
+
 CardRow::CardRow(const Rect &box_, std::string title_) : title(std::move(title_)) {
   box = box_;
   value_color = kTextSecondary;
@@ -71,15 +82,20 @@ void CardRow::Draw(Canvas &cv, const DrawState &) const {
   DrawCard(cv, box, kCard, kCardStroke, kRadius);
   if (has_icon) DrawIcon(cv, icon, box.x + kIconCx, box.y + box.h / 2, kText);
   float tx = box.x + ((has_icon || reserve_icon) ? kRowTextX : kRowTextXNoIcon);
-  if (description.empty()) {
+  bool beside = value.empty() || tx + cv.MeasureText(title, Type::Body) + kRowControlGap <=
+                                     value_right - cv.MeasureText(value, Type::Body);
+  const std::string line = beside ? description : Reason(cv, value, Type::Caption, value_right - tx);
+  float line_right = beside ? description_right : value_right;
+  if (line.empty()) {
     cv.Text(tx, box.y + kRowTitleBaseline, title, Type::Body, kText, Align::Left);
   } else {
     cv.Text(tx, box.y + kRowTitleBaselineDesc, title, Type::Body, kText, Align::Left);
-    if (description_right > 0) cv.PushClip(Rect{box.x, box.y, description_right - box.x, box.h});
-    cv.Text(tx, box.y + kRowDescBaseline, description, Type::Caption, kTextSecondary, Align::Left);
-    if (description_right > 0) cv.PopClip();
+    if (line_right > 0) cv.PushClip(Rect{box.x, box.y, line_right - box.x, box.h});
+    cv.Text(tx, box.y + kRowDescBaseline, line, Type::Caption, kTextSecondary, Align::Left);
+    if (line_right > 0) cv.PopClip();
   }
-  if (!value.empty()) cv.Text(value_right, box.y + kRowTitleBaseline, value, Type::Body, value_color, Align::Right);
+  if (beside && !value.empty())
+    cv.Text(value_right, box.y + kRowTitleBaseline, value, Type::Body, value_color, Align::Right);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -403,14 +419,17 @@ void TextBox::Draw(Canvas &cv, const DrawState &st) const {
   else
     cv.Line(box.x + kTextBoxLineInset, box.Bottom() - 0.5f, box.Right() - kTextBoxLineInset, box.Bottom() - 0.5f,
             kTextBoxLine, 1);
-  float tx = box.x + kTextBoxPadX, base = box.y + kButtonBaseline;
+  // A text longer than the box is shifted left until the caret is in the box.
+  float to_caret = cv.MeasureText(text.substr(0, std::min(caret, text.size())), Type::Body);
+  float room = box.w - 2 * kTextBoxPadX;
+  float tx = box.x + kTextBoxPadX - (focused ? std::max(0.0f, to_caret - room) : 0.0f), base = box.y + kButtonBaseline;
   cv.PushClip(Rect{box.x + 2, box.y + 2, box.w - 4, box.h - 4});
   if (text.empty() && !focused)
     cv.Text(tx, base, placeholder, Type::Body, kTextTertiary, Align::Left);
   else
     cv.Text(tx, base, text, Type::Body, kText, Align::Left);
   if (focused && std::fmod(st.time_s, 1.06) < 0.53) {
-    float cxp = tx + cv.MeasureText(text.substr(0, std::min(caret, text.size())), Type::Body);
+    float cxp = tx + to_caret;
     cv.Line(cxp, base - 19, cxp, base + 5, kText, 1.5f);
   }
   cv.PopClip();
