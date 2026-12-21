@@ -6,6 +6,7 @@
 #include <cctype>
 
 #include "core/util/json.h"
+#include "core/util/strings.h"
 
 namespace lhsync {
 namespace monado {
@@ -34,7 +35,10 @@ std::vector<std::string> RuntimeManifestCandidates(const EnvFn &env) {
   const char *h = env("HOME");
   if (x && *x) out.push_back(std::string(x) + "/openxr/1/active_runtime.json");
   else if (h && *h) out.push_back(std::string(h) + "/.config/openxr/1/active_runtime.json");
-  out.push_back("/etc/xdg/openxr/1/active_runtime.json");
+  const char *d = env("XDG_CONFIG_DIRS");
+  for (const std::string &dir : Split(d && *d ? d : "/etc/xdg", ':'))
+    if (!dir.empty()) out.push_back(dir + "/openxr/1/active_runtime.json");
+  out.push_back("/etc/openxr/1/active_runtime.json");
   return out;
 }
 

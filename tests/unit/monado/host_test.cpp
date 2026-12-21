@@ -680,6 +680,19 @@ TEST_CASE("monado host: WiVRn starts again while its headset is away") {
   CHECK(rt->connects == 2);
 }
 
+TEST_CASE("monado host: the wait for WiVRn does not count as a still headset") {
+  auto rt = StandardRuntime();
+  EventLog ev;
+  double clock = 10;
+  MonadoHostOptions o = FakeOptions(rt, &ev);
+  o.clock = [&] { return clock; };
+  rt->on_create = [&] { clock += 20; };  // WiVRn answers when a headset connects
+  MonadoHost h(std::move(o));
+  for (int i = 0; i < 20; i++, clock += 0.1) h.Step(clock);
+  CHECK(h.connected());
+  CHECK(ev.Count("monado.headset_away") == 0);
+}
+
 TEST_CASE("monado host: only WiVRn's still headset counts as away") {
   auto rt = StandardRuntime();
   EventLog ev;

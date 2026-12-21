@@ -12,7 +12,7 @@ using EnvFn = std::function<const char *(const char *)>;
 
 // Manifest paths in lookup order: $XR_RUNTIME_JSON when set and not empty;
 // $XDG_CONFIG_HOME/openxr/1/active_runtime.json, else $HOME/.config/openxr/1/active_runtime.json;
-// /etc/xdg/openxr/1/active_runtime.json.
+// openxr/1/active_runtime.json in each folder of $XDG_CONFIG_DIRS (default /etc/xdg), then in /etc.
 std::vector<std::string> RuntimeManifestCandidates(const EnvFn &env);
 
 // The first candidate that readable() accepts; "" when none.

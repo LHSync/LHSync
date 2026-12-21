@@ -35,19 +35,19 @@ std::string Text(const std::string &fixture) {
 TEST_CASE("manifest: lookup order") {
   auto all = RuntimeManifestCandidates(Env({{"XR_RUNTIME_JSON", "/opt/rt/manifest.json"},
                                             {"XDG_CONFIG_HOME", "/cfg"},
+                                            {"XDG_CONFIG_DIRS", "/a:/b"},
                                             {"HOME", "/var/empty"}}));
-  REQUIRE(all.size() == 3);
-  CHECK(all[0] == "/opt/rt/manifest.json");
-  CHECK(all[1] == "/cfg/openxr/1/active_runtime.json");
-  CHECK(all[2] == "/etc/xdg/openxr/1/active_runtime.json");
+  // As the app (PcInstallOptionsFromEnv) and the OpenXR loader look.
+  CHECK(all == std::vector<std::string>{"/opt/rt/manifest.json", "/cfg/openxr/1/active_runtime.json",
+                                        "/a/openxr/1/active_runtime.json", "/b/openxr/1/active_runtime.json",
+                                        "/etc/openxr/1/active_runtime.json"});
 
   auto home = RuntimeManifestCandidates(Env({{"XR_RUNTIME_JSON", ""}, {"HOME", "/var/empty"}}));
-  REQUIRE(home.size() == 2);
+  REQUIRE(home.size() == 3);
   CHECK(home[0] == "/var/empty/.config/openxr/1/active_runtime.json");
 
   auto none = RuntimeManifestCandidates(Env({}));
-  REQUIRE(none.size() == 1);
-  CHECK(none[0] == "/etc/xdg/openxr/1/active_runtime.json");
+  CHECK(none == std::vector<std::string>{"/etc/xdg/openxr/1/active_runtime.json", "/etc/openxr/1/active_runtime.json"});
 }
 
 TEST_CASE("manifest: the first readable candidate") {
