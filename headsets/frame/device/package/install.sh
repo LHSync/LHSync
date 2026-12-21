@@ -48,6 +48,8 @@ if [ -d "$OLD_DEST" ]; then
 fi
 
 systemctl --user stop lhsync.service 2>/dev/null || true
+# A failure below leaves the part that was installed running.
+trap 'systemctl --user start lhsync.service 2>/dev/null || true' EXIT
 mkdir -p "$DEST/lhsync_frame/bin/linuxarm64" "$DEST/lhsync_frame/resources/input" "$(dirname "$UNIT")"
 # Each file is copied next to the old one, then renamed over it; a loaded old driver keeps its file.
 put() { cp "$HERE/$1" "$DEST/$1.new" && chmod "$2" "$DEST/$1.new" && mv -f "$DEST/$1.new" "$DEST/$1"; }
@@ -57,6 +59,7 @@ put lhsync_frame/bin/linuxarm64/driver_lhsync_frame.so 755
 put lhsync_frame/resources/input/lhsync_controller_profile.json 644
 put lhsync_frame/resources/input/lhsync_controller_bindings.json 644
 put update.sh 755
+put uninstall.sh 755
 put VERSION 644
 cp "$HERE/lhsync.service" "$UNIT"
 if [ -n "$RELAY_KEY" ]; then
