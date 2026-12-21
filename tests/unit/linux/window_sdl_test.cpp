@@ -22,10 +22,16 @@ void PushQuit() {
   SDL_PushEvent(&q);
 }
 
+// The video driver of the next RunWindow (SDL_Quit drops the hint). setenv is not enough: when the process starts with
+// SDL_VIDEODRIVER set, sdl2-compat 2.32 can stay on that driver.
+void NextVideoDriver(const char *name) {
+  SDL_SetHintWithPriority("SDL_VIDEODRIVER", name, SDL_HINT_OVERRIDE);
+}
+
 }  // namespace
 
 TEST_CASE("window_sdl: starts, draws a frame of the page and exits") {
-  setenv("SDL_VIDEODRIVER", "dummy", 1);
+  NextVideoDriver("dummy");
   FixtureHost host(pages::SampleModel("aligned", "2.0.0"));
   WindowHooks h;
   bool created = false;
@@ -51,7 +57,7 @@ TEST_CASE("window_sdl: starts, draws a frame of the page and exits") {
 }
 
 TEST_CASE("window_sdl: without a video device a hidden window runs headless") {
-  setenv("SDL_VIDEODRIVER", "lhsync-no-such-driver", 1);
+  NextVideoDriver("lhsync-no-such-driver");
   FixtureHost host(pages::SampleModel("aligned", "2.0.0"));
   WindowHooks h;
   h.start_hidden = true;
@@ -66,8 +72,9 @@ TEST_CASE("window_sdl: without a video device a hidden window runs headless") {
   CHECK(null_native);
 
   WindowHooks shown;
+  shown.on_poll = [](void *) { PushQuit(); };
+  NextVideoDriver("lhsync-no-such-driver");
   CHECK(RunWindow(host, shown) == 1);
-  setenv("SDL_VIDEODRIVER", "dummy", 1);
 }
 
 #ifdef LHSYNC_APP_PATH
