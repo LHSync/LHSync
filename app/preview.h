@@ -4,7 +4,8 @@
 
 namespace lhsync {
 
-// Returns the number of files written; -1 when the folder or the drawing target cannot be created.
+// Returns the number of files written; -1 when the folder or the drawing target cannot be created, or a page
+// fails.
 int RenderPreview(const std::string &folder, const std::string &app_version);
 
 }  // namespace lhsync
