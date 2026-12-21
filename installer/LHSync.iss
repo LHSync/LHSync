@@ -83,6 +83,7 @@ Source: "{#StageDir}\headset-parts\*"; DestDir: "{app}\headset-parts"; Flags: ig
 Source: "{#StageDir}\adb\*"; DestDir: "{app}\adb"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\third_party\*"; DestDir: "{app}\third_party"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\LHSync"; Filename: "{app}\lhsync\bin\win64\LHSync.exe"; WorkingDir: "{app}\lhsync\bin\win64"

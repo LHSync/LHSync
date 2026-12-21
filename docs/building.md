@@ -11,7 +11,7 @@ ctest --test-dir build/windows -C Release --output-on-failure
 
 Linux: `cmake --preset linux`, `cmake --build build/linux`.
 
-Headset parts (Android NDK for Quest, Zig or an aarch64 compiler for the Steam Frame):
+Headset parts (Android NDK for Quest, Zig for the Steam Frame; an aarch64 Linux PC uses its own compiler):
 
 ```
 python tools/build_headsets.py

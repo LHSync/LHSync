@@ -28,4 +28,6 @@ lhsync_device_package(
     "t,755,update.sh=${P}/update.sh"
     "t,644,VERSION=${LHSYNC_ROOT}/VERSION"
     "t,644,lhsync.service=${P}/lhsync.service"
+    "t,644,LICENSE=${LHSYNC_ROOT}/LICENSE"
+    "t,644,OPENVR-LICENSE.txt=${LHSYNC_ROOT}/third_party/openvr/LICENSE"
   DEPENDS lhsyncd driver_lhsync_frame)

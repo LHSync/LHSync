@@ -7,8 +7,8 @@ Subcommands:
   fetch-fonts   downloads Liberation fonts and extracts the faces of the Linux app (pinned in installer/fonts.json)
   zip           writes LHSync-windows.zip from a stage folder
   sums          writes SHA256SUMS over the release files in a folder
-  check         checks that every headset part is in the stage, the installer, the AppImage and SHA256SUMS, and that
-                the AppImage holds the app, SDL2, the fonts and their licenses
+  check         checks that every headset part is in the stage, the installer, the AppImage and SHA256SUMS, that the
+                license files are in the first three, and that the AppImage holds the app, SDL2 and the fonts
   appimage-dir  lays out the AppDir of LHSync-x86_64.AppImage from a Linux build directory
 
 Run `python tools/package.py <subcommand> --help` for the options of each.
@@ -18,14 +18,14 @@ Install layout (stage folder and LHSync-windows.zip):
                           bin/win64/LHSync.exe, bin/win64/openvr_api.dll
   headset-parts/          the build.output file of every headsets/*/headset.json
   adb/                    adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll, NOTICE.txt
-  LICENSE, THIRD_PARTY_NOTICES.md
+  LICENSE, THIRD_PARTY_NOTICES.md, third_party/ (the license files the notices name)
 
 AppDir of LHSync-x86_64.AppImage:
-  AppRun, lhsync.desktop, lhsync.svg, usr/bin/lhsync
-  usr/lib/libSDL2-2.0.so.0, usr/lib/SDL2-LICENSE.txt
-  usr/share/lhsync/        payload: lhsync/ (driver folder, bin/linux64/driver_lhsync.so, bin/linux64/lhsync),
+  AppRun, lhsync.desktop, lhsync.svg
+  usr/share/lhsync/        payload, which the Modules tab installs: lhsync/ (driver folder, bin/linux64/driver_lhsync.so,
+                           bin/linux64/lhsync, bin/lib/ with SDL2, SDL3 when that SDL2 needs it, and their licenses),
                            lhsync-monado, driver_lighthouse.so, headset-parts/, fonts/ (Liberation Sans Regular and Bold, LICENSE),
-                           LICENSE, THIRD_PARTY_NOTICES.md
+                           lhsync.svg, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, third_party/
 
 Timestamps in archives and on laid-out files: the environment variable SOURCE_DATE_EPOCH (seconds since 1970-01-01
 UTC), default 1767225600. Python 3 standard library only. Exit code 0 on success, 1 on a failed check or a refused
@@ -60,13 +60,20 @@ APPIMAGE_NAME = "LHSync-x86_64.AppImage"
 SUMS_NAME = "SHA256SUMS"
 ZIP_TOP = "LHSync"
 ADB_FILES = ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "NOTICE.txt")
-ROOT_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+ROOT_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md", "third_party/openvr/LICENSE", "third_party/openhouse/LICENSE",
+              "third_party/openxr/LICENSE", "third_party/monado/LICENSE", "third_party/plutovg/LICENSE",
+              "third_party/plutovg/source/FTL.TXT")
+APP_LIB = "usr/share/lhsync/lhsync/bin/lib/"
 SDL2_SONAME = "libSDL2-2.0.so.0"
 SDL2_LICENSE = "SDL2-LICENSE.txt"
+SDL3_SONAME = "libSDL3.so.0"
+SDL3_LICENSE = "SDL3-LICENSE.txt"
 # License text of SDL2: the first file of these that exists. {lib} is the folder of the library's real path.
 SDL2_LICENSE_CANDIDATES = ("{lib}/../share/licenses/SDL2/LICENSE.txt", "{lib}/../../share/licenses/SDL2/LICENSE.txt",
                            "/usr/share/doc/libsdl2-2.0-0/copyright", "/usr/share/licenses/sdl2/LICENSE.txt",
-                           "/usr/share/licenses/SDL2/LICENSE.txt")
+                           "/usr/share/licenses/SDL2/LICENSE.txt", "/usr/share/licenses/sdl2-compat/LICENSE.txt")
+SDL3_LICENSE_CANDIDATES = ("/usr/share/doc/libsdl3-0/copyright", "/usr/share/licenses/sdl3/LICENSE.txt",
+                           "/usr/share/licenses/sdl3/LICENSE")
 FONT_NAMES = ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LICENSE")
 
 # Path prefixes (relative to the repository root, "/" separated) of the tracked files each binary is built from.
@@ -609,18 +616,18 @@ def cmd_check(a):
     checked = []
     if a.stage:
         checked.append("stage")
-        for out in outputs:
-            if not os.path.isfile(os.path.join(a.stage, "headset-parts", out)):
-                missing.append("stage: headset-parts/%s" % out)
+        for rel in ["headset-parts/" + out for out in outputs] + list(ROOT_FILES):
+            if not os.path.isfile(os.path.join(a.stage, *rel.split("/"))):
+                missing.append("stage: %s" % rel)
     if a.iss:
         checked.append("installer")
         if not a.stage:
             raise Refused("--iss needs --stage: the script's [Files] patterns are resolved against the stage")
         with open(a.iss, "r", encoding="utf-8-sig") as f:
             text = f.read()
-        for out in outputs:
-            if not iss_installs(text, os.path.abspath(a.stage), "headset-parts/" + out):
-                missing.append("installer: headset-parts/%s" % out)
+        for rel in ["headset-parts/" + out for out in outputs] + list(ROOT_FILES):
+            if not iss_installs(text, os.path.abspath(a.stage), rel):
+                missing.append("installer: %s" % rel)
     if a.appdir or a.appimage_list:
         checked.append("AppImage")
         if a.appimage_list:
@@ -683,10 +690,16 @@ def find_sdl2(app):
     return path
 
 
-def find_sdl2_license(sdl2):
-    """The first file of SDL2_LICENSE_CANDIDATES that exists for the library sdl2; None when none does."""
-    lib = os.path.dirname(os.path.realpath(sdl2))
-    for pattern in SDL2_LICENSE_CANDIDATES:
+def needs_sdl3(sdl2):
+    """True for sdl2-compat: a libSDL2 that opens libSDL3 when it is loaded, which ldd does not show."""
+    with open(sdl2, "rb") as f:
+        return SDL3_SONAME.encode() in f.read()
+
+
+def find_license(library, candidates):
+    """The first file of candidates that exists for the library; None when none does."""
+    lib = os.path.dirname(os.path.realpath(library))
+    for pattern in candidates:
         path = os.path.normpath(pattern.replace("{lib}", lib))
         if os.path.isfile(path):
             return path
@@ -695,8 +708,9 @@ def find_sdl2_license(sdl2):
 
 def appimage_fixed_entries():
     """AppDir paths that every AppImage holds besides the headset parts, sorted."""
-    entries = ["AppRun", "lhsync.desktop", "lhsync.svg", "usr/bin/lhsync", "usr/lib/" + SDL2_SONAME,
-               "usr/lib/" + SDL2_LICENSE, "usr/share/lhsync/lhsync/driver.vrdrivermanifest",
+    entries = ["AppRun", "lhsync.desktop", "lhsync.svg", APP_LIB + SDL2_SONAME, APP_LIB + SDL2_LICENSE,
+               "usr/share/lhsync/lhsync.svg", "usr/share/lhsync/VERSION",
+               "usr/share/lhsync/lhsync/driver.vrdrivermanifest",
                "usr/share/lhsync/lhsync/bin/linux64/driver_lhsync.so", "usr/share/lhsync/lhsync/bin/linux64/lhsync",
                "usr/share/lhsync/lhsync-monado", "usr/share/lhsync/driver_lighthouse.so"]
     entries += ["usr/share/lhsync/fonts/" + n for n in FONT_NAMES]
@@ -748,10 +762,19 @@ def cmd_appimage_dir(a):
         if not os.path.isfile(sdl2_license):
             errors.append("SDL2 license: %s does not exist" % sdl2_license)
     elif sdl2:
-        sdl2_license = find_sdl2_license(sdl2)
+        sdl2_license = find_license(sdl2, SDL2_LICENSE_CANDIDATES)
         if sdl2_license is None:
             errors.append("SDL2 license: none of %s exists; give --sdl2-license <file>"
                           % ", ".join(SDL2_LICENSE_CANDIDATES))
+    libraries = [(sdl2, SDL2_SONAME, 0o755), (sdl2_license, SDL2_LICENSE, 0o644)]
+    if sdl2 and needs_sdl3(sdl2):
+        sdl3 = os.path.join(os.path.dirname(sdl2), SDL3_SONAME)
+        sdl3_license = find_license(sdl3, SDL3_LICENSE_CANDIDATES)
+        if not os.path.isfile(sdl3):
+            errors.append("SDL3: %s is sdl2-compat, and %s does not exist" % (sdl2, sdl3))
+        elif sdl3_license is None:
+            errors.append("SDL3 license: none of %s exists" % ", ".join(SDL3_LICENSE_CANDIDATES))
+        libraries += [(sdl3, SDL3_SONAME, 0o755), (sdl3_license, SDL3_LICENSE, 0o644)]
     if errors:
         raise Refused("\n".join(errors))
 
@@ -766,10 +789,11 @@ def cmd_appimage_dir(a):
     copy_file(os.path.join(recipe, "lhsync.svg"), os.path.join(appdir, "lhsync.svg"), epoch)
     copy_file(os.path.join(recipe, "lhsync.svg"),
               os.path.join(appdir, "usr", "share", "icons", "hicolor", "scalable", "apps", "lhsync.svg"), epoch)
-    copy_file(binaries["lhsync"], os.path.join(appdir, "usr", "bin", "lhsync"), epoch, 0o755)
-    copy_file(sdl2, os.path.join(appdir, "usr", "lib", SDL2_SONAME), epoch, 0o755)
-    copy_file(sdl2_license, os.path.join(appdir, "usr", "lib", SDL2_LICENSE), epoch)
+    for source, name, mode in libraries:
+        copy_file(source, os.path.join(appdir, *APP_LIB.split("/"), name), epoch, mode)
     share = os.path.join(appdir, "usr", "share", "lhsync")
+    copy_file(os.path.join(recipe, "lhsync.svg"), os.path.join(share, "lhsync.svg"), epoch)
+    copy_file(os.path.join(ROOT, "VERSION"), os.path.join(share, "VERSION"), epoch)
     for name in FONT_NAMES:
         copy_file(os.path.join(fonts_dir, name), os.path.join(share, "fonts", name), epoch)
     driver_static = os.path.join(INSTALLER_DIR, "driver")
