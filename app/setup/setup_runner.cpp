@@ -523,7 +523,9 @@ void SetupRunner::SshInstall(const std::string &manifest_id, const std::string &
     return stop_ || !commands_.empty();
   };
   // If the headset answers with this version before the install, an answer after it proves nothing.
-  const bool ran_already = Probe(Targets(), opt_.discovery_port, m->version, opt_.ssh_before_s, cancel).answered;
+  // (4 queries: one lost query or reply would show the install as checked)
+  const bool ran_already =
+      Probe(Targets(), opt_.discovery_port, m->version, opt_.ssh_before_s, cancel, opt_.ssh_before_s / 4).answered;
   bool ok = opt_.start_console ? opt_.start_console(m->dir, m->file, m->script, target, key, &error)
                                : StartSshConsole(m->dir, m->file, m->script, target, key, &error);
   if (!ok) {

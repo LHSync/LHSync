@@ -361,7 +361,9 @@ bool PcInstall::SetMonado(bool on, std::string *error) {
     if (!CopyPayload(error)) return false;
     if (!WriteText(AutostartFile(), MonadoDesktopEntry(AppDir()), error)) return false;
     std::string exe = MonadoExe();
-    bool started = opt_.start ? opt_.start(exe) : platform::StartDetached(exe, {"--autostart"}, "", nullptr, error);
+    // (--until-gone: a runtime that is up has loaded its driver already, and nothing else starts LHSync for it)
+    bool started = opt_.start ? opt_.start(exe)
+                              : platform::StartDetached(exe, {"--autostart", "--until-gone"}, "", nullptr, error);
     if (!started && error && error->empty()) *error = "cannot start " + exe;
     return started;
   }

@@ -72,16 +72,15 @@ bool StartedWithHeadset() {
 
 int main(int argc, char **argv) {
   lhsync::ServiceOptions options;
-  bool app = true, until_gone = false;
+  bool app = true, until_gone = false, autostart = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a == "--version") {
       std::printf("lhsync-monado %s\n", LHSYNC_VERSION);
       return 0;
     }
-    if (a == "--autostart") {  // at login: not where it starts with the headset
-      // (a runtime that is up already has started its driver: serve it; without one this ends kGoneS later)
-      if (StartedWithHeadset()) until_gone = true;
+    if (a == "--autostart") {  // at login, and when the setting is turned on (then with --until-gone)
+      autostart = true;
       continue;
     }
     if (a == "--until-gone") {  // ends with the VR session
@@ -102,6 +101,16 @@ int main(int argc, char **argv) {
     }
     Usage(stderr);
     return 2;
+  }
+
+  if (autostart) {
+    if (!StartedWithHeadset()) {
+      until_gone = false;  // (no driver starts it in this login: it stays)
+    } else if (!until_gone) {
+      // At login. One that ran on would hold the control endpoint, and SteamVR's driver stays off when it finds it taken.
+      std::printf("lhsync-monado starts when a headset connects\n");
+      return 0;
+    }
   }
 
   if (until_gone) {  // (a runtime that starts over starts it again)

@@ -110,7 +110,11 @@ RunResult RunProcess(const std::string &exe, const std::vector<std::string> &arg
 }
 
 bool StartConsoleScript(const std::string &script, const std::string &working_dir, std::string *error) {
-  const std::string body = script + "; read -r _";
+  // The script changes to its folder itself: a terminal may start in another one (wezterm: the home folder).
+  std::string dir = "'";
+  for (char ch : working_dir) dir += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
+  dir += "'";
+  const std::string body = (working_dir.empty() ? std::string() : "cd " + dir + " && ") + script + "; read -r _";
   struct Term {
     const char *name;
     std::vector<std::string> args;
