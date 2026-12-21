@@ -170,10 +170,13 @@ void SetupRunner::PcRound(const Command *cmd) {
   if (ran) pc_error_ = ok ? std::string() : error;
   bool shown = f.steamvr || f.monado_runtime;
   if (shown != pc_shown_ || f.driver_installed != model_.pc_driver_installed ||
-      f.monado_enabled != model_.monado_enabled) {
+      f.monado_enabled != model_.monado_enabled || f.monado_pending != model_.monado_pending ||
+      pc_error_ != model_.pc_error) {
     pc_shown_ = shown;
     model_.pc_driver_installed = f.driver_installed;
     model_.monado_enabled = f.monado_enabled;
+    model_.monado_pending = f.monado_pending;
+    model_.pc_error = pc_error_;
     Changed();
   }
 #else
@@ -513,18 +516,25 @@ void SetupRunner::SshInstall(const std::string &manifest_id, const std::string &
   SshRelayKey key;
   if (!m->relay_key.empty() && !key_file.empty()) key = SshRelayKey{key_file, m->relay_key};
   if (!ValidRelayKey(key)) key = SshRelayKey();
+  set(StepState::Running, std::string());
+  // A query ends at the first matching reply, at Stop, or when another command waits.
+  auto cancel = [this] {
+    std::lock_guard<std::mutex> lock(mu_);
+    return stop_ || !commands_.empty();
+  };
+  // If the headset answers with this version before the install, an answer after it proves nothing.
+  const bool ran_already = Probe(Targets(), opt_.discovery_port, m->version, opt_.ssh_before_s, cancel).answered;
   bool ok = opt_.start_console ? opt_.start_console(m->dir, m->file, m->script, target, key, &error)
                                : StartSshConsole(m->dir, m->file, m->script, target, key, &error);
   if (!ok) {
     set(StepState::Failed, error);
     return;
   }
-  set(StepState::Running, std::string());
-  // The query ends at the first matching reply, at Stop, or when another command waits.
-  ProbeResult p = Probe(Targets(), opt_.discovery_port, m->version, opt_.ssh_probe_s, [this] {
-    std::lock_guard<std::mutex> lock(mu_);
-    return stop_ || !commands_.empty();
-  });
+  if (ran_already) {
+    set(StepState::Done, pages::StrFill("modules.ssh.ran_already", {{"v", m->version}}));
+    return;
+  }
+  ProbeResult p = Probe(Targets(), opt_.discovery_port, m->version, opt_.ssh_probe_s, cancel);
   if (p.answered)
     set(StepState::Done, pages::StrFill("modules.ssh.answers", {{"address", p.address}}));
   else

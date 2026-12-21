@@ -120,18 +120,27 @@ struct Env {
 struct Responder {
   platform::UdpSocket sock;
   std::atomic<bool> stop{false};
+  std::mutex mu;
+  std::string reply;
   std::thread t;
-  explicit Responder(const std::string &reply) {
+  explicit Responder(const std::string &text) : reply(text) {
     REQUIRE(sock.Open(platform::kIpv4Loopback, 0, false));
-    t = std::thread([this, reply] {
+    t = std::thread([this] {
       char buf[256];
       while (!stop) {
         uint32_t from = 0;
         uint16_t port = 0;
         int n = sock.RecvFrom(buf, sizeof buf, 0.05, &from, &port);
-        if (n > 0 && std::string(buf, (size_t)n) == "QLHS?") sock.SendTo(from, port, reply);
+        if (n <= 0 || std::string(buf, (size_t)n) != "QLHS?") continue;
+        std::lock_guard<std::mutex> lock(mu);
+        sock.SendTo(from, port, reply);
       }
     });
+  }
+  // What it answers from now on.
+  void Set(const std::string &text) {
+    std::lock_guard<std::mutex> lock(mu);
+    reply = text;
   }
   ~Responder() {
     stop = true;
@@ -186,6 +195,7 @@ SetupRunner::Options Opts(const Env &env, uint16_t adb_port, uint16_t discovery_
   o.poll_s = 0.05;
   o.start_wait_s = 0.05;
   o.probe_s = 5;
+  o.ssh_before_s = 0.3;
   o.ssh_probe_s = 5;
   o.command_timeout_s = 10;
   o.install_timeout_s = 10;
@@ -235,7 +245,7 @@ TEST_CASE("no adb") {
   Rounds(r, 3);
   SetupModel s = r.Snapshot();
   CHECK_FALSE(s.adb_found);
-  CHECK(Shows(s, "adb was not found. Install android-tools."));
+  CHECK(Shows(s, "adb was not found. Install android-tools, then restart LHSync."));
   CHECK(env.Log().empty());
   r.Stop();
   CHECK(env.Log().empty());
@@ -491,7 +501,7 @@ TEST_CASE("adb server of another version: no restart after no") {
   Rounds(r, 3);
   SetupModel s = r.Snapshot();
   CHECK_FALSE(s.adb_question);
-  CHECK(Shows(s, "adb server 40 runs; this app uses adb 41"));
+  CHECK(Shows(s, "adb server 40 runs; this app uses adb 41. Open this tab again to restart it."));
   CHECK(env.Count("devices") == 0);
   CHECK(env.Count("kill-server") == 0);
   // The tab shown again asks again.
@@ -530,7 +540,7 @@ TEST_CASE("no kill-server at exit for a server of the same version") {
 
 TEST_CASE("ssh install: validation, console start, check") {
   Env env("no_device.adbscript");
-  Responder resp("QLHS 1 LHF-00000001 47280 Steam_Frame idle part=2.0.0");
+  Responder resp("QLHS 1 LHF-00000001 47280 Steam_Frame idle part=1.9.0");
   SetupRunner::Options o = Opts(env, FreePort(), resp.port());
   std::vector<std::string> calls;
   std::mutex mu;
@@ -538,6 +548,7 @@ TEST_CASE("ssh install: validation, console start, check") {
                         const std::string &target, const SshRelayKey &key, std::string *) {
     std::lock_guard<std::mutex> lock(mu);
     calls.push_back(dir + "|" + file + "|" + script + "|" + target + (key.file.empty() ? "" : "|" + key.file));
+    resp.Set("QLHS 1 LHF-00000001 47280 Steam_Frame idle part=2.0.0");  // the install the console runs
     return true;
   };
   SetupRunner r(o);
@@ -565,6 +576,30 @@ TEST_CASE("ssh install: validation, console start, check") {
   REQUIRE(calls.size() == 1);
   CHECK(calls[0] == env.parts + "|LHSync-frame.tar.gz|LHSync-frame/install.sh|deck@192.168.1.20");
   CHECK(env.Log().empty());  // no adb command
+}
+
+TEST_CASE("ssh install: a headset that runs this version already is no proof of the install") {
+  Env env("no_device.adbscript");
+  Responder resp("QLHS 1 LHF-00000001 47280 Steam_Frame idle part=2.0.0");
+  SetupRunner::Options o = Opts(env, FreePort(), resp.port());
+  std::atomic<int> consoles{0};
+  o.start_console = [&](const std::string &, const std::string &, const std::string &, const std::string &,
+                        const SshRelayKey &, std::string *) {
+    consoles++;
+    return true;
+  };
+  SetupRunner r(o);
+  r.Start();
+  Command c;
+  c.kind = Command::SetupSshInstall;
+  c.id = "frame";
+  c.arg = "deck@192.168.1.20";
+  r.OnCommand(c);
+  REQUIRE(WaitUntil([&] { return r.Snapshot().ssh_state == StepState::Done; }));
+  CHECK(consoles == 1);
+  SetupModel s = r.Snapshot();
+  CHECK(s.ssh_text == "2.0.0 ran already. See the terminal.");
+  CHECK(Shows(s, "2.0.0 ran already. See the terminal."));
 }
 
 TEST_CASE("ssh install: a relay key file goes to a module whose manifest names the option") {

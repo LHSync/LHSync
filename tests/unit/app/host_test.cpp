@@ -232,6 +232,7 @@ TEST_CASE("ssh install: this PC's relay key file goes to the install while contr
   m.script = "part/install.sh";
   m.relay_key = "--relay-key-file";
   o.setup.builtin = {m};
+  o.setup.ssh_before_s = 0.1;
   o.setup.ssh_probe_s = 0.1;
   o.setup.probe_targets = [] { return std::vector<uint32_t>{platform::kIpv4Loopback}; };
   std::mutex mu;

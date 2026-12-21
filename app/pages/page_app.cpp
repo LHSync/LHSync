@@ -23,6 +23,7 @@ StateView StateOf(const PageModel &m) {
   const StatusModel &s = m.status;
   std::string code = s.state;
   if (m.not_responding || !s.received) code = m.no_service.empty() ? "not_responding" : m.no_service;
+  if (code == "host_off" && m.setup.monado_enabled) code = "host_off_monado";
   if (code == "acquiring" && s.head == "still") code = "acquiring_still";
   if (code == "acquiring" && s.head == "frozen") code = "acquiring_frozen";
   if (!HasStr("state." + code + ".title")) code = "not_responding";

@@ -172,6 +172,11 @@ void PageModel::ApplyMessage(const JVal &msg) {
     e.text = S(&msg, "text");
     events.push_back(e);
     while (events.size() > kMaxEvents) events.pop_front();
+    if (e.code == "report.saved" || e.code == "report.failed") {
+      report = e.code == "report.saved" ? Report::Saved : Report::Failed;
+      const std::string path = S(Obj(msg, "fields"), "path");
+      report_file = path.substr(path.find_last_of("/\\") + 1);
+    }
   }
 }
 

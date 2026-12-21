@@ -379,6 +379,40 @@ TEST_CASE("modules: an added module with a note, a folder that is no module, sta
   CHECK((d + 1)->kind == DrawOp::PopClip);
 }
 
+TEST_CASE("modules: the rows for this computer say what the setting waits for and why a command failed") {
+  PageModel m;
+  m.app_version = "2.0.0";
+  m.linux_rows = true;
+  PageApp app;
+  app.ui.tab = lhsync::pages::kTabModules;
+  RecordingCanvas rc = Rec();
+  Render(rc, app, m);
+  CHECK(rc.FindText("Run with WiVRn and Monado") != nullptr);
+  CHECK(rc.FindText("Log out and in to finish.") == nullptr);
+  m.setup.monado_enabled = m.setup.monado_pending = true;
+  Render(rc, app, m);
+  CHECK(rc.FindText("Log out and in to finish.") != nullptr);
+  m.setup.pc_error = "vrpathreg not found: openvrpaths.vrpath names no runtime";
+  Render(rc, app, m);
+  CHECK(rc.FindText("vrpathreg not found: openvrpaths.vrpath names no runtime") != nullptr);
+}
+
+TEST_CASE("status: the report row says where the last report went") {
+  PageModel m = Fixture("status_aligned.json");
+  PageApp app;
+  RecordingCanvas rc = Rec();
+  Render(rc, app, m);
+  CHECK(rc.FindText("The last 10 minutes, the log and the settings, as a zip file") != nullptr);
+  REQUIRE(m.ApplyMessage(R"({"type":"event","t":1,"code":"report.saved","text":"report.saved","fields":{"path":
+      "%LOCALAPPDATA%\\LHSync\\reports\\LHSync-report-20261221-184700.zip","entries":"6"}})"));
+  Render(rc, app, m);
+  CHECK(rc.FindText("Saved LHSync-report-20261221-184700.zip. It is in reports in the data folder.") != nullptr);
+  REQUIRE(m.ApplyMessage(R"({"type":"event","t":2,"code":"report.failed","text":"report.failed","fields":{"path":
+      "$XDG_DATA_HOME/LHSync/reports/LHSync-report-20261221-184701.zip"}})"));
+  Render(rc, app, m);
+  CHECK(rc.FindText("The report file cannot be written") != nullptr);
+}
+
 TEST_CASE("every preview sample renders without a missing string") {
   RecordingCanvas rc = Rec();
   std::vector<std::string> names;
@@ -387,13 +421,15 @@ TEST_CASE("every preview sample renders without a missing string") {
     app.ui = s.ui;
     Render(rc, app, s.model);
     CHECK_MESSAGE(NoCodesShown(rc), s.name);
+    CHECK_MESSAGE(TextsOnEachOther(rc) == "", s.name);
     CHECK_MESSAGE(rc.ops().size() > 20, s.name);
     CHECK(std::find(names.begin(), names.end(), s.name) == names.end());
     names.push_back(s.name);
   }
   // 15 states x 3 tabs, 8 message bars and one with several, dialog, headset open, monado, events, stations closed, 3
-  // states of the controller relay row, the 2 reasons without a service, 14 states of the Modules tab.
-  CHECK(names.size() == 45 + 9 + 5 + 3 + 2 + 14);
+  // states of the controller relay row, the 2 reasons without a service and the one under Monado, the report row after
+  // a save, 17 states of the Modules tab.
+  CHECK(names.size() == 45 + 9 + 5 + 3 + 3 + 1 + 17);
 }
 
 namespace {

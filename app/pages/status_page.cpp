@@ -165,7 +165,8 @@ float BuildStatusPage(PageContext &c) {
     CardRow &r = sc.Add<CardRow>(Scene::Content, RowBox(c, y), Str("row.report"));
     r.has_icon = true;
     r.icon = Icon::Report;
-    r.description = Str("row.report.description");
+    if (c.m.report == PageModel::Report::Saved) r.description = StrFill("row.report.saved", {{"file", c.m.report_file}});
+    else r.description = Str(c.m.report == PageModel::Report::Failed ? "row.report.failed" : "row.report.description");
     std::string t = Str("button.save_report");
     float w = ButtonWidth(c.measure, t);
     Rect b = ButtonBoxInRow(kContentRight - kRowRightPad, y - c.scroll, w);

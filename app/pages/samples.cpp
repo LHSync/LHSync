@@ -1,5 +1,6 @@
 #include "app/pages/samples.h"
 
+#include "app/pages/strings.h"
 #include "core/rig/registry.h"
 #include "core/util/modules.h"
 #include "core/util/json.h"
@@ -266,6 +267,24 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     out.push_back(std::move(s));
   }
 
+  {
+    Sample s;
+    s.name = "status_host_off_monado";
+    s.model.app_version = app_version;
+    s.model.no_service = "host_off";
+    s.model.setup.monado_enabled = true;
+    out.push_back(std::move(s));
+  }
+  {
+    Sample s;
+    s.name = "status_report_saved";
+    s.model = SampleModel("aligned", app_version);
+    s.model.report = PageModel::Report::Saved;
+    s.model.report_file = "LHSync-report-20261221-184700.zip";
+    s.ui.scroll[kTabStatus] = 10000;  // clamped to the content's end: the report row
+    out.push_back(std::move(s));
+  }
+
   // Modules tab states.
   std::string model = AdbModel(), code = AdbCodename();
   auto modules = [&](const char *name) {
@@ -364,6 +383,18 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     out.push_back(std::move(s));
   }
   {
+    Sample s = modules("ssh_ran_already");
+    for (auto &m : s.model.setup.modules)
+      if (m.method == "ssh_script") {
+        s.ui.text["ssh." + m.id] = "admin@192.168.1.71";
+        s.model.setup.ssh_id = m.id;
+        s.model.setup.ssh_state = StepState::Done;
+        s.model.setup.ssh_text = StrFill("modules.ssh.ran_already", {{"v", m.version}});
+        break;
+      }
+    out.push_back(std::move(s));
+  }
+  {
     // A module of the modules folder, a folder that is no module, and a headset of the added module connected.
     Sample s = modules("added_module");
     Module m;
@@ -402,6 +433,19 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     s.model.setup.devices.push_back(dev);
     s.model.setup.root = StepState::Done;
     s.model.setup.part_installed = "1.28";
+    out.push_back(std::move(s));
+  }
+  {
+    Sample s = modules("linux_pending");
+    s.model.linux_rows = true;
+    s.model.setup.monado_enabled = true;
+    s.model.setup.monado_pending = true;
+    out.push_back(std::move(s));
+  }
+  {
+    Sample s = modules("linux_failed");
+    s.model.linux_rows = true;
+    s.model.setup.pc_error = "vrpathreg not found: start SteamVR once, then install again";
     out.push_back(std::move(s));
   }
   return out;
