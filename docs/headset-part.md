@@ -83,7 +83,8 @@ The payload of the `C` line, JSON:
 
 ## Link
 
-Text lines ended by `\n`; fields after the fixed ones are `key=value`; unknown keys and lines are ignored.
+Text lines ended by `\n`; fields after the fixed ones are `key=value`; unknown keys and lines are ignored. A space in a
+value is sent as `_` (`model=Example_One`); the PC reads every `_` as a space, except in `codename`.
 
 | Direction | Line |
 |---|---|

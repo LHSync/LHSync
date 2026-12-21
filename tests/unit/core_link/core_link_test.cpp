@@ -319,3 +319,14 @@ TEST_CASE("relay: the numbers of a line do not follow the C locale") {
                           "M 0x10 0 0 1 0 0 0", "M 1.2.3 0 0 1 0 0 0", "M - 0 0 1 0 0 0"})
     CHECK_MESSAGE(!ParseRelayHead(bad, p, q), bad);
 }
+
+TEST_CASE("names with _: a headset has one id, a codename stays as the manifest has it") {
+  LinkHello h;
+  REQUIRE(ParseHello("H QuestLHSync 1 serial=AB_12 model=Example_One fw=1 module=v1 part=1 codename=ex_one", h));
+  DiscoveryReply r;
+  REQUIRE(ParseDiscoveryReply("QLHS 1 AB_12 47280 Example_One idle part=1 peers=-", r));
+  CHECK(r.serial == h.serial);
+  CHECK(r.model == h.model);
+  CHECK(h.model == "Example One");
+  CHECK(h.codename == "ex_one");
+}

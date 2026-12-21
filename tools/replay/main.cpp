@@ -18,6 +18,7 @@
 #include "core/link/protocol.h"
 #include "core/rig/registry.h"
 #include "core/util/json.h"
+#include "core/util/version.h"
 #include "tools/replay/gravity_replay.h"
 #include "tools/replay/metrics.h"
 
@@ -371,7 +372,7 @@ bool RunFormat2(FILE *f, Replay &r, const std::function<void(double)> &on_first,
 
 std::string MetaJson(const std::string &streamer, const Engine::Config &cfg) {
   JsonWriter w;
-  w.BeginObject().Key("lhsync").Str("2.0.0").Key("headset").BeginObject();
+  w.BeginObject().Key("lhsync").Str(LHSYNC_VERSION).Key("headset").BeginObject();
   w.Key("model").Str("").Key("id").Str("").Key("firmware").Str("").Key("part").Str("").EndObject();
   w.Key("streamer").Str(streamer).Key("lighthouse").Str("").Key("settings");
   JVal settings;

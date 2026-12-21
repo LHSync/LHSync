@@ -202,6 +202,11 @@ TEST_CASE("settings: invalid file") {
   CHECK(FileExists(InvalidPath(path)));
   Settings back;
   CHECK(LoadSettings(dir, back, &sink));
+  // A folder that cannot be written.
+  sink.lines.clear();
+  CHECK_FALSE(SaveSettings(JoinPath(dir, "gone"), s, &sink));
+  REQUIRE(sink.lines.size() == 1);
+  CHECK(sink.lines[0].rfind("settings.not_saved", 0) == 0);
 }
 
 TEST_CASE("settings: set") {

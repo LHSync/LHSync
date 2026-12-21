@@ -1,4 +1,12 @@
 // headset_state, record_lines and recorder.
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -252,3 +260,38 @@ TEST_CASE("recorder: Dump while 4 threads write") {
     CHECK(l.find(" B ") != std::string::npos);
   }
 }
+
+#ifdef __linux__
+TEST_CASE("recorder: lines are taken while a dump waits for the disk") {
+  // A pipe that nobody reads yet stands for the slow disk.
+  std::string path = JoinPath(Dir("slow"), "pipe");
+  REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+  int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
+  REQUIRE(fd >= 0);
+  Recorder r(600, 64u << 20);
+  const std::string pad(1000, 'x');
+  for (int i = 0; i < 5000; i++) r.Write(i * 0.001, "B " + pad);
+  bool dumped = false;
+  std::thread dump([&] { dumped = r.Dump(path, nullptr); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  std::atomic<bool> taken{false};
+  std::thread pose([&] {
+    r.Write(6, "P late");
+    taken = true;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  CHECK(taken);
+  std::string text;
+  char b[65536];
+  for (ssize_t n; (n = read(fd, b, sizeof b)) != 0;) {
+    if (n > 0) text.append(b, (size_t)n);
+    else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  dump.join();
+  pose.join();
+  close(fd);
+  CHECK(dumped);
+  CHECK(Count(text, " B ") == 5000);
+  CHECK(text.find("P late") == std::string::npos);  // the dump ends where it began
+}
+#endif
