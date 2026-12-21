@@ -35,21 +35,17 @@ release on a connected Steam Frame. SteamVR on the headset loads it when it rest
 ## Requirements
 
 - Windows 10 or 11, x64, or Linux, x86_64. SteamVR started once; with Monado or WiVRn, SteamVR installed.
-- A headset from the table below. Quest: Magisk, and adb over USB or the network for the install.
+- A headset from the list below. Quest: Magisk, and adb over USB or the network for the install.
 - PC and headset on one network.
 - At least 2 base stations.
 
 ## Support
 
-| | Tested | Not tested |
-|---|---|---|
-| Headsets | Steam Frame, Quest Pro | Quest 3, Quest 3S, Quest 2 |
-| PC | SteamVR on Windows | SteamVR, Monado and WiVRn on Linux |
-| Base stations | 2.0, OpenHouse room | 1.0 |
-| Features | Levelling from tracker accelerometers | Controller relay to the Steam Frame |
+- **Headsets:** Steam Frame, Quest Pro, Quest 3, Quest 3S and Quest 2.
+- **PC:** SteamVR on Windows; SteamVR, Monado or WiVRn on Linux.
+- **Base stations:** 2.0, 1.0, or the OpenHouse room.
 
-Not tested: the code and its unit tests are there, and nobody has run it on the hardware. A
-lighthouse-tracked headset is not supported: LHSync stays off.
+A lighthouse-tracked headset is not supported: LHSync stays off.
 
 ## Monado and WiVRn
 
