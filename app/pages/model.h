@@ -122,6 +122,8 @@ struct SetupModel {
   // Linux rows.
   bool pc_driver_installed = false;
   bool monado_enabled = false;
+  bool monado_pending = false;  // on, from the next login
+  std::string pc_error;         // reason of the last failed command of these rows; empty: none
 };
 
 struct PageModel {
@@ -136,6 +138,10 @@ struct PageModel {
   bool remembered_headset = false;  // headsets.json holds a headset (no_part needs none)
   StatusModel status;
   std::deque<EventLine> events;  // newest last; at most kMaxEvents
+  // The last "Save report" since the app started.
+  enum class Report { None, Saved, Failed };
+  Report report = Report::None;
+  std::string report_file;  // Saved: the zip file's name
   SetupModel setup;
 
   static constexpr size_t kMaxEvents = 12;

@@ -180,10 +180,18 @@ float BuildModulesPage(PageContext &c) {
     }
     y += kRowHeight + kRowGap;
     box = RowBox(c, y);
-    c.scene.Add<CardRow>(Scene::Content, box, Str("modules.pc_monado"));
+    CardRow &monado = c.scene.Add<CardRow>(Scene::Content, box, Str("modules.pc_monado"));
+    if (s.monado_pending) monado.description = Str("modules.pc_monado.pending");
     c.scene.Add<ToggleSwitch>(Scene::Content, c.measure, right, box.y + box.h / 2, s.monado_enabled, Str("toggle.on"),
                               Str("toggle.off"), s.monado_enabled ? "cmd:setup_monado:0" : "cmd:setup_monado:1");
     y += kRowHeight + kRowGap;
+    if (!s.pc_error.empty()) {
+      box = RowBox(c, y);
+      CardRow &e = c.scene.Add<CardRow>(Scene::Content, box, s.pc_error);
+      e.reserve_icon = true;
+      c.scene.Add<StateIcon>(Scene::Content, StateIcon::Caution, box.x + kIconCx, box.y + box.h / 2, false);
+      y += kRowHeight + kRowGap;
+    }
   }
 
   // The modules.

@@ -1,8 +1,10 @@
 // Shared helpers of the UI tests: a recording canvas with DirectWrite text widths, fixture loading, op lookup.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "app/pages/model.h"
 #include "app/pages/page_app.h"
@@ -92,6 +94,45 @@ inline bool NoCodesShown(const RecordingCanvas &rc) {
       if (op.text.compare(0, strlen(p), p) == 0) return false;
   }
   return true;
+}
+
+// Two texts that share space on the page, as "a | b"; empty when no two do. A text counts inside the clip rectangle it
+// was drawn under, and until a later filled rectangle (a dialog's shade, a bar) covers it.
+inline std::string TextsOnEachOther(const RecordingCanvas &rc) {
+  struct Shown {
+    std::string text;
+    Rect box;
+  };
+  auto cut = [](const Rect &a, const Rect &b) {
+    float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+    return Rect{x, y, std::min(a.Right(), b.Right()) - x, std::min(a.Bottom(), b.Bottom()) - y};
+  };
+  std::vector<Shown> shown;
+  std::vector<Rect> clips;
+  for (auto &op : rc.ops()) {
+    if (op.kind == DrawOp::PushClip) clips.push_back(clips.empty() ? op.rect : cut(clips.back(), op.rect));
+    if (op.kind == DrawOp::PopClip && !clips.empty()) clips.pop_back();
+    if (op.kind == DrawOp::Clear) shown.clear();
+    if (op.kind == DrawOp::FillRect) {
+      Rect r = clips.empty() ? op.rect : cut(clips.back(), op.rect);
+      for (size_t i = shown.size(); i-- > 0;) {
+        const Rect &b = shown[i].box;
+        if (b.x >= r.x && b.y >= r.y && b.Right() <= r.Right() && b.Bottom() <= r.Bottom()) shown.erase(shown.begin() + (long)i);
+      }
+    }
+    if (op.kind != DrawOp::Text || op.text.empty()) continue;
+    float w = Measure(op.text, op.type), size = TypeSize(op.type);
+    float left = op.align == Align::Left ? op.x : op.align == Align::Right ? op.x - w : op.x - w / 2;
+    Rect box{left, op.y - 0.75f * size, w, size};
+    if (!clips.empty()) box = cut(clips.back(), box);
+    if (box.w <= 1 || box.h <= 1) continue;
+    for (const Shown &o : shown) {
+      Rect both = cut(o.box, box);
+      if (both.w > 1 && both.h > 1) return o.text + " | " + op.text;
+    }
+    shown.push_back(Shown{op.text, box});
+  }
+  return std::string();
 }
 
 }  // namespace uitest

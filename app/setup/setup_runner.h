@@ -36,6 +36,7 @@ class SetupRunner {
     double poll_s = 2.0;               // device poll
     double start_wait_s = 6.0;         // wait before pidof
     double probe_s = 20.0;             // discovery query
+    double ssh_before_s = 1.0;         // discovery query before the console opens: does this version run already
     double ssh_probe_s = 180.0;        // discovery query after the console opened
     double command_timeout_s = 30.0;
     double install_timeout_s = 180.0;  // push and install

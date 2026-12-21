@@ -62,6 +62,11 @@ TEST_CASE("state view: titles and lines with their values") {
   CHECK(StateOf(m).title == "SteamVR is not running");
   CHECK(StateOf(m).line.empty());
   CHECK(StateOf(m).icon == lhsync::ui::StateIcon::Paused);
+  // Set to run with WiVRn and Monado, it is their runtime that is missing.
+  m.setup.monado_enabled = true;
+  CHECK(StateOf(m).title == "No VR runtime is running");
+  CHECK(StateOf(m).line == "Start WiVRn or Monado with its SteamVR Lighthouse driver on, or start SteamVR.");
+  m.setup.monado_enabled = false;
   m.no_service = "driver_off";
   CHECK(StateOf(m).title == "Switched off in SteamVR");
   CHECK(StateOf(m).line ==
