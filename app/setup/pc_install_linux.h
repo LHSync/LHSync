@@ -32,6 +32,7 @@ struct PcFacts {
   bool monado_runtime = false;    // the active OpenXR runtime is Monado or WiVRn
   bool driver_installed = false;
   bool monado_enabled = false;
+  bool monado_pending = false;    // enabled, and this login has no STEAMVR_PATH for it yet (it comes with the next)
 };
 
 class PcInstall {
@@ -56,7 +57,8 @@ class PcInstall {
 
  private:
   bool CopyPayload(std::string *error);
-  bool RunVrPathReg(const char *verb, std::string *error);
+  enum class Reg { Done, Missing, Refused };  // Missing: no vrpathreg to run; Refused: it ran and failed
+  Reg RunVrPathReg(const char *verb, std::string *error);
 
   PcInstallOptions opt_;
 };
@@ -67,6 +69,8 @@ std::string MonadoDesktopEntry(const std::string &app_dir);
 
 // true when "external_drivers" of an openvrpaths.vrpath text lists driver_dir (trailing '/' ignored).
 bool VrPathsListsDriver(const std::string &json_text, const std::string &driver_dir);
+// The text without driver_dir in "external_drivers"; "" when it isn't listed there.
+std::string VrPathsWithoutDriver(const std::string &json_text, const std::string &driver_dir);
 // The first "runtime" entry of an openvrpaths.vrpath text; "" when absent.
 std::string VrPathsRuntime(const std::string &json_text);
 // true when an OpenXR runtime manifest text names Monado or WiVRn (runtime.name or runtime.library_path, any case), or

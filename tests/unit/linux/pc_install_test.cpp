@@ -164,20 +164,56 @@ TEST_CASE("pc_install: a missing openvrpaths.vrpath") {
 
 TEST_CASE("pc_install: a failing vrpathreg") {
   Sandbox sb;
-  Write(sb.root / "vrpathreg.fail", "");
   PcInstall pc(sb.Options());
+  fs::path app = sb.data / "LHSync" / "app", entry = sb.data / "applications" / "lhsync.desktop";
   std::string error;
+  // A registration that fails leaves nothing it copied.
+  Write(sb.root / "vrpathreg.fail", "");
   CHECK_FALSE(pc.InstallDriver(&error));
   CHECK(error == "vrpathreg adddriver: vrpathreg: driver path not found");
   CHECK_FALSE(pc.Read().driver_installed);
+  CHECK_FALSE(fs::exists(app));
+  CHECK_FALSE(fs::exists(entry));
+
+  // An uninstall that vrpathreg refuses keeps the files SteamVR still lists; the next try finishes.
+  fs::remove(sb.root / "vrpathreg.fail");
+  REQUIRE_MESSAGE(pc.InstallDriver(&error), error);
+  Write(sb.root / "vrpathreg.fail", "");
   CHECK_FALSE(pc.UninstallDriver(&error));
   CHECK(error == "vrpathreg removedriver: vrpathreg: driver path not found");
+  CHECK(fs::is_regular_file(app / "lhsync" / "driver.vrdrivermanifest"));
+  CHECK(fs::is_regular_file(entry));
+  CHECK(pc.Read().driver_installed);
+  fs::remove(sb.root / "vrpathreg.fail");
+  REQUIRE_MESSAGE(pc.UninstallDriver(&error), error);
+  CHECK_FALSE(fs::exists(app));
+  CHECK_FALSE(pc.Read().driver_installed);
 
+  // Without a vrpathreg to run, nothing is copied.
   PcInstallOptions o = sb.Options();
   o.vrpathreg = (sb.root / "no-such-vrpathreg").string();
   PcInstall missing(o);
   CHECK_FALSE(missing.InstallDriver(&error));
   CHECK(error.rfind("vrpathreg", 0) == 0);
+  CHECK_FALSE(fs::exists(app));
+}
+
+TEST_CASE("pc_install: uninstall after SteamVR is gone") {
+  Sandbox sb;
+  PcInstall pc(sb.Options());
+  std::string error;
+  REQUIRE_MESSAGE(pc.InstallDriver(&error), error);
+  fs::remove_all(sb.runtime);  // its vrpathreg with it; openvrpaths.vrpath still lists the driver
+  REQUIRE(pc.Read().driver_installed);
+  REQUIRE_MESSAGE(pc.UninstallDriver(&error), error);
+  CHECK_FALSE(pc.Read().driver_installed);
+  CHECK_FALSE(fs::exists(sb.data / "LHSync" / "app"));
+  CHECK_FALSE(fs::exists(sb.data / "applications" / "lhsync.desktop"));
+  // The file's other entries stay.
+  std::string text = Read(sb.vrpaths);
+  CHECK(VrPathsRuntime(text) == sb.runtime.string());
+  CHECK(text.find((sb.root / "steamcfg").string()) != std::string::npos);
+  CHECK(text.find("\"version\"") != std::string::npos);
 }
 
 TEST_CASE("pc_install: no payload") {
@@ -225,14 +261,28 @@ TEST_CASE("pc_install: the autostart toggle") {
   REQUIRE(pc.UninstallDriver(&error));
   CHECK(fs::is_regular_file(app / "lhsync-monado"));
 
-  fs::path variable = sb.config / "environment.d" / "60-lhsync.conf";  // (as --autostart makes it)
+  // "Log out and in" shows from when --autostart has written the variable until a login has it.
+  CHECK_FALSE(pc.Read().monado_pending);
+  fs::path variable = sb.config / "environment.d" / "60-lhsync.conf";
   Write(variable, "STEAMVR_PATH=x\n");
+  CHECK(pc.Read().monado_pending);
+  {
+    fs::path folder = sb.data / "LHSync" / "steamvr";
+    Write(folder / "drivers" / "lighthouse" / "bin" / "linux64" / "driver_lighthouse.real.so", "");
+    const char *env = getenv("STEAMVR_PATH");
+    const std::string saved = env ? env : "";
+    setenv("STEAMVR_PATH", folder.c_str(), 1);
+    CHECK_FALSE(pc.Read().monado_pending);
+    if (env) setenv("STEAMVR_PATH", saved.c_str(), 1);
+    else unsetenv("STEAMVR_PATH");
+  }
   REQUIRE_MESSAGE(pc.SetMonado(false, &error), error);
   CHECK_FALSE(fs::exists(autostart));
   CHECK_FALSE(fs::exists(variable));
   REQUIRE(sb.stopped.size() == 1);
   CHECK(sb.stopped[0] == "lhsync-monado");
   CHECK_FALSE(pc.Read().monado_enabled);
+  CHECK_FALSE(fs::exists(app));  // (the driver is uninstalled too: nothing of LHSync's is left)
 }
 
 TEST_CASE("pc_install: OpenXR runtime manifests") {
@@ -244,6 +294,15 @@ TEST_CASE("pc_install: OpenXR runtime manifests") {
   CHECK_FALSE(IsMonadoRuntimeManifest("{\"runtime\":{\"name\":\"SteamVR\",\"library_path\":\"vrclient.so\"}}",
                                       "/etc/xdg/openxr/1/active_runtime.json"));
   CHECK(VrPathsListsDriver("{\"external_drivers\":[\"/a/b/\"]}", "/a/b"));
+  {
+    std::string without = VrPathsWithoutDriver("{\"external_drivers\":[\"/a/b/\",\"/c\"],\"version\":1}", "/a/b");
+    CHECK_FALSE(VrPathsListsDriver(without, "/a/b"));
+    CHECK(VrPathsListsDriver(without, "/c"));
+    CHECK(without.find("\"version\": 1") != std::string::npos);
+    CHECK(VrPathsWithoutDriver("{\"external_drivers\":[\"/c\"]}", "/a/b") == "");
+    CHECK(VrPathsWithoutDriver("{\"external_drivers\":null}", "/a/b") == "");
+    CHECK(VrPathsWithoutDriver("not json", "/a/b") == "");
+  }
   CHECK_FALSE(VrPathsListsDriver("{\"external_drivers\":[\"/a/bc\"]}", "/a/b"));
   CHECK_FALSE(VrPathsListsDriver("{}", "/a/b"));
   CHECK(VrPathsRuntime("{\"runtime\":[\"/r\",\"/s\"]}") == "/r");
