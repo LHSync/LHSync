@@ -56,17 +56,6 @@ std::string LogAddress(const std::string &text) {
   return LogAddress(a);
 }
 
-const char *EndpointDropName(EndpointDrop d) {
-  switch (d) {
-    case EndpointDrop::kClosed: return "closed";
-    case EndpointDrop::kBehind: return "behind";
-    case EndpointDrop::kLineTooLong: return "line_too_long";
-    case EndpointDrop::kByServer: return "by_server";
-    case EndpointDrop::kStopped: return "stopped";
-  }
-  return "closed";
-}
-
 std::string SteamVrConfigDirFromVrPaths(const std::string &json_text) {
   JVal root;
   if (!JParse(json_text, root)) return std::string();

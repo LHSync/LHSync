@@ -27,8 +27,6 @@ class HeadsetRegistry {
   bool Save();
 
   const std::vector<RegistryEntry> &entries() const { return entries_; }
-  // The entry of a headset id; nullptr when absent.
-  const RegistryEntry *Find(const std::string &id) const;
   // The headset chosen for a streamer id; "" for automatic.
   std::string Choice(const std::string &streamer) const;
   // id "" or "auto": automatic.

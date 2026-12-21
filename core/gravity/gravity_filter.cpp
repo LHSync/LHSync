@@ -360,6 +360,13 @@ void GravityFilter::Process(double now) {
     ref = ref_;
   }
   if (ref.ok && ref.key != key_) SetFrameKey(ref.key, now);
+  if (!enabled_) {
+    dev_.clear();
+    rx_.clear();
+    std::lock_guard<std::mutex> g(m_);
+    wanted_.clear();
+    return;
+  }
   // devices, calibrations, and sources shared by two devices (their samples cannot be told apart)
   std::map<std::string, int> per;
   for (auto &kv : din) {
@@ -390,11 +397,6 @@ void GravityFilter::Process(double now) {
   {
     std::lock_guard<std::mutex> g(m_);
     wanted_ = want;
-  }
-  if (!enabled_) {
-    dev_.clear();
-    rx_.clear();
-    return;
   }
   for (auto &kv : iin) {
     Rx &r = rx_[kv.first];
