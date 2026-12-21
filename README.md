@@ -29,8 +29,8 @@ In the headset's terminal, as its user:
 curl -fsSL https://github.com/LHSync/LHSync/releases/latest/download/LHSync-frame-install.sh | bash
 ```
 
-**Update** on the Modules tab installs the latest release on a connected Steam Frame. SteamVR on the headset loads it
-when it restarts.
+`LHSync-frame-installer.flatpak` from the release does the same. **Update** on the Modules tab installs the latest
+release on a connected Steam Frame. SteamVR on the headset loads it when it restarts.
 
 ## Requirements
 
@@ -41,28 +41,15 @@ when it restarts.
 
 ## Support
 
-`supported`: run with this PC part. `not tested`: code and unit tests only.
-
-| Headset | Install | Status |
+| | Tested | Not tested |
 |---|---|---|
-| Steam Frame | Modules tab, over SSH; on the headset, `LHSync-frame-installer.flatpak` or the install script | supported |
-| Quest Pro | Modules tab, over USB or network adb (Magisk) | supported |
-| Quest 3 | Modules tab, over USB or network adb (Magisk) | not tested |
-| Quest 3S | Modules tab, over USB or network adb (Magisk) | not tested |
-| Quest 2 | Modules tab, over USB or network adb (Magisk) | not tested |
+| Headsets | Steam Frame, Quest Pro | Quest 3, Quest 3S, Quest 2 |
+| PC | SteamVR on Windows | SteamVR, Monado and WiVRn on Linux |
+| Base stations | 2.0, OpenHouse room | 1.0 |
+| Features | Levelling from tracker accelerometers | Controller relay to the Steam Frame |
 
-| Part | Status |
-|---|---|
-| SteamVR on Windows 11, x64 | supported |
-| SteamVR on Windows 10, x64 | not tested |
-| SteamVR, Monado and WiVRn on Linux, x86_64 | not tested |
-| 2.0 base stations | supported |
-| 1.0 base stations | not tested |
-| Base stations from the OpenHouse room | supported |
-| Level from tracker accelerometers: Valve receivers, OpenHouse Doorman dongle | supported |
-| Level from tracker accelerometers with Monado or WiVRn: Valve's driver, openhouse | not tested |
-| Controller relay to the Steam Frame | not tested |
-| Lighthouse-tracked headsets | not supported: LHSync stays off |
+Not tested: the code and its unit tests are there, and nobody has run it on the hardware. A
+lighthouse-tracked headset is not supported: LHSync stays off.
 
 ## Monado and WiVRn
 
