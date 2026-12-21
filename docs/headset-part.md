@@ -2,7 +2,27 @@
 
 A headset part runs on the headset, reads the tracking cameras and serves the link below. A headset module is a
 folder with a `headset.json` and the headset part's file: built in under `headsets/<id>/`, or added without building
-LHSync in `%LOCALAPPDATA%\LHSync\modules\<id>\`.
+LHSync in `%LOCALAPPDATA%\LHSync\modules\<id>\` (Linux: `~/.local/share/LHSync/modules/<id>/`).
+
+## Adding a headset
+
+The PC side needs no code when the headset part sends its calibration as `lhsync_rig` (below).
+
+1. Write the headset part. It serves the [link](#link): answer `QLHS?`, send the hello, one `C` line with the
+   calibration, and an `F` line per camera frame. To reuse LHSync's daemon, implement the functions of
+   `headsets/common/headset.h` (`headsets/quest/device/quest.c` is the shortest example) and build with
+   `headsets/common/device.cmake`.
+2. Write `headset.json`.
+3. Without building LHSync: put `headset.json` and the file `install.file` names in the modules folder above, as
+   `<id>/`. The **Modules** tab lists the module, or the folder with the reason it is refused. Restart SteamVR (or
+   `lhsync-monado`): the driver reads the folder when it starts.
+4. Built in: add `headsets/<id>/headset.json`, and `headsets/<id>/rig.cpp` only for a calibration format of your own.
+   CMake finds both; no list has to be edited. A `build` key (`toolchain`: a file of `cmake/toolchains/` without
+   `.cmake`, `output`: the built file) makes `python tools/build_headsets.py --only <id>` build
+   `headsets/<id>/device/`.
+5. Check a built-in module: `lhsync_replay --list-headsets` prints it, and `python tools/check_headset_module.py` runs
+   that check with the module of `tests/fixtures/headset_dummy/`. A `headsets/<id>/tests/rig_test.cpp` and
+   `tests/payload.json` join `test_core_rig`.
 
 ## headset.json
 
@@ -16,18 +36,51 @@ LHSync in `%LOCALAPPDATA%\LHSync\modules\<id>\`.
 | Field | Content |
 |---|---|
 | `id` | the folder's name, `[a-z][a-z0-9_]*` |
-| `version` | the headset part's version, as it reports it in `part=` |
+| `version` | the headset part's version, as it reports it in `part=`; a built-in module takes LHSync's |
+| `name`, `note` | optional: the Modules tab's title (default: the model names) and one line under it (120 bytes at most) |
+| `author` | optional; read, not shown |
 | `models[].name` | model name, as the hello reports it |
 | `models[].codenames` | prefixes of the headset's `ro.product.device` |
 | `models[].hmd_names` | optional: texts in SteamVR's headset strings that name the model |
-| `install.method` | `adb_root_module` (a Magisk module installed over adb) or `ssh_script` |
+| `install.method` | `adb_root_module` (a Magisk module installed over adb) or `ssh_script`; built in also `external`: another project (`install.project`) installs the part, and the Modules tab has no row for it |
 | `install.file` | the headset part's file in the folder |
-| `install.module_id` | `adb_root_module`: the Magisk module's id |
+| `install.module_id` | `adb_root_module`: the Magisk module's id; every model needs a codename |
+| `install.replaces` | optional, `adb_root_module`: ids of Magisk modules this one replaces |
 | `install.script` | `ssh_script`: the install script's path inside the unpacked file |
 | `install.relay_key` | optional, `ssh_script`: the script's option that takes the path of the PC's relay key file, e.g. `--relay-key-file` |
 
 A built-in module also has `headsets/<id>/rig.cpp` when its calibration has its own format. A headset part that sends
 its calibration as `"kind": "lhsync_rig"` (`core/rig/parse_lhsync.cpp`) needs no PC code.
+
+## lhsync_rig
+
+The payload of the `C` line, JSON:
+
+```json
+{ "kind": "lhsync_rig", "version": 1,
+  "headset": { "model": "Example One", "codename": "exone" },
+  "frames": { "time": "exposure", "periods_s": [0.0333] },
+  "cameras": [ { "id": 0, "size": [1280, 1024],
+                 "lens": { "model": "kb4", "f": [450, 450], "c": [640, 512], "k": [0, 0, 0, 0] },
+                 "head_from_camera": [1, 0, 0, 0.03,  0, 1, 0, 0,  0, 0, 1, 0] } ] }
+```
+
+| Field | Content |
+|---|---|
+| `cameras[].id` | 0 to 15, the `<cam>` of the `F` lines |
+| `cameras[].size` | `[w, h]` in px |
+| `cameras[].lens.model` | `fisheye62` (`k`: 6, `p`: 2), `kb4` (`k`: 4, no `p`) or `pinhole_xy` (`k`: 6, `p`: 2) |
+| `cameras[].lens.f`, `.c` | focal lengths and centre, px |
+| `cameras[].head_from_camera` | 3 × 4, row by row: rotation, then translation in m |
+| `cameras[].use` | optional: `false` leaves the camera out |
+| `cameras[].ir_scale` | optional, default 1: the laser image lies this many times as far from the centre as the lens predicts |
+| `frames.time` | optional: `exposure` when `t_us` is the exposure time; default `detection` |
+| `frames.periods_s` | optional: the periods (s) the short frames can have; without it LHSync learns the period |
+| `dots` | optional: `dim` when spots under the bright threshold count; default `bright` |
+| `blob_px_max` | optional, default 400: larger blobs (px) are not spots |
+| `source_area_max_m2` | optional, default 0.008: larger light sources (m²) are not stations |
+
+`core/rig/parse_lhsync.cpp` is the reader; its error text names the field it refuses.
 
 ## Link
 
