@@ -171,6 +171,12 @@ float BuildModulesPage(PageContext &c) {
       std::string t = Str("button.uninstall");
       Rect b = ButtonBoxInRow(right, box.y, ButtonWidth(c.measure, t));
       c.scene.Add<Button>(Scene::Content, b, t, Button::OnCard, "cmd:setup_pc_uninstall");
+      if (!s.pc_update.empty()) {
+        std::string u = Str("button.update");
+        b = ButtonBoxInRow(b.x - kControlGap, box.y, ButtonWidth(c.measure, u));
+        c.scene.Add<Button>(Scene::Content, b, u, Button::Accent, "cmd:setup_pc_install");
+        r.description = StrFill("modules.pc_update", {{"v", s.pc_update}});
+      }
       r.value = Str("value.installed");
       r.value_right = b.x - kRowControlGap;
     } else {
@@ -182,6 +188,8 @@ float BuildModulesPage(PageContext &c) {
     box = RowBox(c, y);
     CardRow &monado = c.scene.Add<CardRow>(Scene::Content, box, Str("modules.pc_monado"));
     if (s.monado_pending) monado.description = Str("modules.pc_monado.pending");
+    else if (s.monado_enabled && !s.pc_driver_installed && !s.pc_update.empty())
+      monado.description = StrFill("modules.pc_monado.update", {{"v", s.pc_update}});
     c.scene.Add<ToggleSwitch>(Scene::Content, c.measure, right, box.y + box.h / 2, s.monado_enabled, Str("toggle.on"),
                               Str("toggle.off"), s.monado_enabled ? "cmd:setup_monado:0" : "cmd:setup_monado:1");
     y += kRowHeight + kRowGap;

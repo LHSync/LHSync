@@ -8,13 +8,12 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <system_error>
 
 #include "core/util/files.h"
 #include "core/util/json.h"
-#include "platform/driver_link.h"
+#include "core/util/strings.h"
 #include "platform/process.h"
 #include "platform/run.h"
 
@@ -52,30 +51,18 @@ bool Exists(const std::string &p) {
   return !p.empty() && fs::exists(p, ec);
 }
 
-// Writes text to path through a temporary file in the same folder.
 bool WriteText(const std::string &path, const std::string &text, std::string *error) {
   std::error_code ec;
   fs::create_directories(fs::path(path).parent_path(), ec);
-  std::string tmp = path + ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) {
-      if (error) *error = "cannot write " + path;
-      return false;
-    }
-    f << text;
-    if (!f.good()) {
-      if (error) *error = "cannot write " + path;
-      return false;
-    }
-  }
-  fs::rename(tmp, path, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    if (error) *error = "cannot write " + path;
-    return false;
-  }
-  return true;
+  if (WriteFileAtomic(path, text)) return true;
+  if (error) *error = "cannot write " + path;
+  return false;
+}
+
+// The version a payload folder states; "" for none.
+std::string VersionIn(const std::string &dir) {
+  std::string text;
+  return !dir.empty() && ReadFile(Join(dir, "VERSION"), text) ? Trim(text) : std::string();
 }
 
 // Exec value of a desktop entry: the path in double quotes.
@@ -124,7 +111,7 @@ std::string AppDesktopEntry(const std::string &app_dir) {
          "Exec=" +
          DesktopQuote(Join(app_dir, "lhsync/bin/linux64/lhsync")) +
          "\n"
-         "Icon=lhsync\n"
+         "Icon=" + Join(app_dir, "lhsync.svg") + "\n"
          "Categories=Utility;\n"
          "Terminal=false\n";
 }
@@ -251,11 +238,21 @@ PcFacts PcInstall::Read() const {
     break;
   }
   f.monado_enabled = Exists(AutostartFile());
-  platform::DriverLink link;
-  link.data_dir = opt_.data_dir;
-  // (the setting is there once lhsync-monado --autostart made the link)
-  f.monado_pending = f.monado_enabled && Exists(Join(opt_.config_dir, "environment.d/60-lhsync.conf")) && !link.Active();
+  f.monado_pending = f.monado_enabled && Exists(Join(opt_.config_dir, "environment.d/60-lhsync.conf")) && !Link().Active();
+  if (f.driver_installed || f.monado_enabled) {
+    const std::string offered = VersionIn(opt_.payload_root);
+    if (VersionLess(VersionIn(AppDir()), offered)) f.update = offered;
+  }
   return f;
+}
+
+platform::DriverLink PcInstall::Link() const {
+  platform::DriverLink link;
+  link.steam = opt_.steam_dir;
+  link.data_dir = opt_.data_dir;
+  link.config_dir = opt_.config_dir;
+  link.shim = Join(AppDir(), "driver_lighthouse.so");
+  return link;
 }
 
 bool PcInstall::CopyPayload(std::string *error) {
@@ -344,11 +341,8 @@ bool PcInstall::UninstallDriver(std::string *error) {
   }
   std::error_code ec;
   fs::remove(DesktopFile(), ec);
-  if (!Exists(AutostartFile())) {
-    platform::DriverLink link;  // (its driver is in AppDir)
-    link.data_dir = opt_.data_dir, link.config_dir = opt_.config_dir;
-    if (link.Disable(nullptr)) fs::remove_all(AppDir(), ec);  // (a link that stays needs the driver it names)
-  }
+  // (the link's driver is in AppDir: a link that stays needs it)
+  if (!Exists(AutostartFile()) && Link().Disable(nullptr)) fs::remove_all(AppDir(), ec);
   return true;
 }
 
@@ -358,8 +352,13 @@ bool PcInstall::SetMonado(bool on, std::string *error) {
       if (error) *error = "no config folder (HOME is not set)";
       return false;
     }
+    const bool had_app = Exists(AppDir());
     if (!CopyPayload(error)) return false;
-    if (!WriteText(AutostartFile(), MonadoDesktopEntry(AppDir()), error)) return false;
+    if (!Link().Enable(error) || !WriteText(AutostartFile(), MonadoDesktopEntry(AppDir()), error)) {
+      std::error_code ec;
+      if (Link().Disable(nullptr) && !had_app) fs::remove_all(AppDir(), ec);
+      return false;
+    }
     std::string exe = MonadoExe();
     // (--until-gone: a runtime that is up has loaded its driver already, and nothing else starts LHSync for it)
     bool started = opt_.start ? opt_.start(exe)
@@ -369,13 +368,12 @@ bool PcInstall::SetMonado(bool on, std::string *error) {
   }
   std::error_code ec;
   fs::remove(AutostartFile(), ec);
-  platform::DriverLink link;  // (--autostart made it)
-  link.data_dir = opt_.data_dir, link.config_dir = opt_.config_dir;
-  const bool unlinked = link.Disable(nullptr);
+  // (first: one that is still starting makes the link again)
   if (opt_.stop)
     opt_.stop(kMonadoName);
   else
     StopByName(kMonadoName);
+  const bool unlinked = Link().Disable(nullptr);
   if (Exists(AutostartFile())) {
     if (error) *error = "cannot remove " + AutostartFile();
     return false;

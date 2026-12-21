@@ -149,6 +149,20 @@ TEST_CASE("driver link: no SteamVR") {
   CHECK_FALSE(fs::exists(s.Conf()));
 }
 
+TEST_CASE("driver link: a setting that cannot be taken away is an error") {
+  if (geteuid() == 0) return;  // (root removes it)
+  Setup s;
+  std::string error;
+  REQUIRE_MESSAGE(s.link.Enable(&error), error);
+  fs::permissions(s.Conf().parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
+  CHECK_FALSE(s.link.Disable(&error));
+  CHECK_FALSE(error.empty());
+  CHECK(fs::exists(s.Conf()));
+  CHECK(fs::exists(fs::path(s.link.Folder()) / kBin / "driver_lighthouse.real.so"));  // the link stays whole
+  fs::permissions(s.Conf().parent_path(), fs::perms::owner_all);
+  CHECK(s.link.Disable(&error));
+}
+
 TEST_CASE("driver link: it hands the driver through, notes the receivers and starts LHSync") {
   Setup s;
   std::string error;
