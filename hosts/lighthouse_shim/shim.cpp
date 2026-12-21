@@ -167,7 +167,10 @@ void StartLhsync() {
   posix_spawn_file_actions_t files;
   posix_spawn_file_actions_init(&files);
   posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_addclosefrom_np(&files, 3);
+  // (glibc 2.34 and later: looked up at run time, so this still builds and loads on older glibc)
+  using CloseFrom = int (*)(posix_spawn_file_actions_t *, int);
+  static const auto closefrom = (CloseFrom)dlsym(RTLD_DEFAULT, "posix_spawn_file_actions_addclosefrom_np");
+  if (closefrom) closefrom(&files, 3);
   posix_spawnattr_t attr;
   posix_spawnattr_init(&attr);
   sigset_t all, none;
