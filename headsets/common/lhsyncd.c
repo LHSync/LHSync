@@ -310,32 +310,32 @@ static pid_t child;
 static int child_fd = -1;
 static char cbuf[1 << 16];
 static size_t clen;
-static double stop_at, kill_at, restart_at;
+static double kill_at, restart_at;
 static int failures;
 
 static void start_capture(void) {
-  if (self_check(say)) {
-    restart_at = mono() + RETRY_S;
+  restart_at = mono() + RETRY_S; /* 0 once the reader runs */
+  if (self_check(say)) return;
+  int p[2];
+  if (pipe(p)) {
+    say("E capture_failed pipe: %s", strerror(errno));
     return;
   }
-  int p[2];
-  if (pipe(p)) return;
   char msg[480] = "";
   pid_t pid = hs_capture_start(p[1], msg, sizeof msg);
+  if (pid < 0) snprintf(msg, sizeof msg, "capture_failed fork: %s", strerror(errno));
   close(p[1]);
   if (pid <= 0) {
     close(p[0]);
-    if (pid == 0) {
-      say("E %s", msg);
-      restart_at = mono() + RETRY_S;
-    }
+    say("E %s", msg);
     return;
   }
+  restart_at = 0;
   child = pid;
   child_fd = p[0];
   fcntl(child_fd, F_SETFL, O_NONBLOCK);
   clen = 0;
-  stop_at = kill_at = 0;
+  kill_at = 0;
   say("I lhsyncd: %s", msg);
 }
 
@@ -343,31 +343,6 @@ static void stop_capture(void) {
   if (child <= 0) return;
   kill(child, SIGTERM);
   kill_at = mono() + KILL_AFTER_S;
-}
-
-static void reap(void) {
-  if (child <= 0) return;
-  int st;
-  pid_t r = waitpid(child, &st, WNOHANG);
-  if (r == child) {
-    if (child_fd >= 0) {
-      close(child_fd);
-      child_fd = -1;
-    }
-    child = 0;
-    kill_at = 0;
-    if (ncl) {
-      failures++;
-      double wait = failures < 3 ? 2 : failures < 6 ? 10 : 30;
-      say("W lhsight exited (status %d), restarting in %.0f s", st, wait);
-      restart_at = mono() + wait;
-    } else {
-      logi("lhsight stopped");
-    }
-  } else if (kill_at && mono() > kill_at) {
-    kill(child, SIGKILL);
-    kill_at = 0;
-  }
 }
 
 /* Reader output to the clients, whole lines. A line that is not a reader record goes out as "E <name>: <text>". A "U"
@@ -411,6 +386,32 @@ static void pump(void) {
     memmove(cbuf, cbuf + s, clen - s);
     clen -= s;
     if (clen >= sizeof cbuf - 1) clen = 0; /* a line longer than the buffer is dropped */
+  }
+}
+
+static void reap(void) {
+  if (child <= 0) return;
+  int st;
+  pid_t r = waitpid(child, &st, WNOHANG);
+  if (r == child) {
+    if (child_fd >= 0) {
+      pump(); /* what it wrote between the last read and its exit */
+      close(child_fd);
+      child_fd = -1;
+    }
+    child = 0;
+    kill_at = 0;
+    if (ncl) {
+      failures++;
+      double wait = failures < 3 ? 2 : failures < 6 ? 10 : 30;
+      say("W lhsight exited (status %d), restarting in %.0f s", st, wait);
+      restart_at = mono() + wait;
+    } else {
+      logi("lhsight stopped");
+    }
+  } else if (kill_at && mono() > kill_at) {
+    kill(child, SIGKILL);
+    kill_at = 0;
   }
 }
 
@@ -588,7 +589,6 @@ static void accept_client(int ts, double now) {
   }
   logi("client connected (%d)", ncl);
   if (child > 0 && kill_at) logi("client connected while lhsight stops: lhsight starts again after it exits");
-  stop_at = 0;
   if (child <= 0) {
     failures = 0;
     restart_at = now;
@@ -701,10 +701,7 @@ int main(int argc, char **argv) {
 
     if (ncl) {
       idle_since = 0;
-      if (child <= 0 && restart_at && now >= restart_at) {
-        restart_at = 0;
-        start_capture();
-      }
+      if (child <= 0 && restart_at && now >= restart_at) start_capture();
     } else {
       if (!idle_since) idle_since = now;
       restart_at = 0;

@@ -179,7 +179,7 @@ const char *hs_updater(void) {
   return access(path, R_OK) ? NULL : path;
 }
 
-/* relay.key next to lhsyncd (install.sh --relay-key puts it there). */
+/* relay.key next to lhsyncd (install.sh --relay-key-file puts it there). */
 const char *hs_relay_key(void) {
   static char path[PATH_MAX + 16];
   char dir[PATH_MAX];
