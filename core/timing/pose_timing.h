@@ -26,6 +26,9 @@ class PoseTiming {
   // Keeps the sightings of the last 120 s, at most 20000.
   void Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr);
   const std::deque<Rec> &recs() const { return rec_; }
+  void DropBefore(double tg) {
+    while (!rec_.empty() && rec_.front().tg < tg) rec_.pop_front();
+  }
   // Estimates of the left-turn and right-turn sightings (s, NaN when none), their counts, and the 5..95 % spread of the
   // resampled mean (s, NaN when not computed).
   struct Split {

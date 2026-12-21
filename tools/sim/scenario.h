@@ -77,6 +77,22 @@ struct SourceEventSpec {
   bool redraw = false;    // new placement errors (the lighthouse driver placed the stations again)
 };
 
+// The lighthouse driver places raw space anew at t_s: p_raw = Ry(yaw) * Tilt * p_raw_before + t. Stations and devices are
+// reported in the new space.
+struct RawMoveSpec {
+  double t_s = 0;
+  double yaw_deg = 0;
+  double tilt_deg = 0, tilt_axis_deg = 0;  // as in AlignmentSpec
+  V3 t_m;
+};
+
+// Someone moves a station at t_s, world frame. The lighthouse driver reports it at its new place.
+struct StationMoveSpec {
+  double t_s = 0;
+  std::string station;
+  V3 by_m;
+};
+
 // The head path's free motion.
 struct HeadSpec {
   double center_m[2] = {0, 0};  // world x, z
@@ -182,6 +198,8 @@ struct Scenario {
   std::vector<WornSpec> worn;
   std::vector<SegmentSpec> path;
   std::vector<HostEventSpec> host_events;
+  std::vector<RawMoveSpec> raw_moves;          // in time order
+  std::vector<StationMoveSpec> station_moves;
   HeadSpec head;
   NoiseSpec noise;
   CadenceSpec cadence;

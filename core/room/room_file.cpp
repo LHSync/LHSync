@@ -25,7 +25,12 @@ void WriteV3(JsonWriter &w, V3 v) { w.BeginArray().Num(v.x).Num(v.y).Num(v.z).En
 RoomFile::LoadResult RoomFile::Load(const std::string &path, int *error_line) {
   *this = RoomFile();
   std::string text;
-  if (!ReadFile(path, text)) return LoadResult::Missing;
+  if (!ReadFile(path, text)) {
+    if (!FileExists(path)) return LoadResult::Missing;
+    invalid_ = true;  // the file exists and cannot be read; the next save keeps it as <path>.invalid
+    if (error_line) *error_line = 0;
+    return LoadResult::Invalid;
+  }
   JVal d;
   int line = 1;
   if (!JParse(text, d, &line)) {

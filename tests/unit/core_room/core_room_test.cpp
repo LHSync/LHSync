@@ -1,3 +1,8 @@
+#ifdef __linux__
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -90,6 +95,28 @@ TEST_CASE("room file: missing and invalid files") {
   REQUIRE(WriteFileAtomic(path2, "{\"anchor_p\": [1, 2, 3], \"anchor_q\": [1, 0, 0, 0]}"));
   CHECK(g.Load(path2) == RoomFile::LoadResult::Invalid);
 }
+
+#ifdef __linux__
+TEST_CASE("room file: one that cannot be read is kept") {
+  if (geteuid() == 0) return;  // (root reads it)
+  std::string path = TempPath("room_unreadable.json");
+  RoomFile a;
+  a.loaded = true;
+  a.anchor = "LHB-00000001";
+  REQUIRE(a.Save(path));
+  std::string before, kept;
+  REQUIRE(ReadFile(path, before));
+  chmod(path.c_str(), 0);
+  RoomFile f;
+  CHECK(f.Load(path) == RoomFile::LoadResult::Invalid);
+  f.loaded = true;
+  f.anchor = "LHB-00000002";
+  REQUIRE(f.Save(path));
+  chmod(InvalidPath(path).c_str(), 0600);
+  REQUIRE(ReadFile(InvalidPath(path), kept));
+  CHECK(kept == before);
+}
+#endif
 
 TEST_CASE("fit turn") {
   std::vector<V3> a = {{0, 2, 0}, {4, 2.3, 0}, {0, 2.1, 4}, {4, 1.9, 4}};

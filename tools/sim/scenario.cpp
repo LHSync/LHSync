@@ -95,7 +95,7 @@ bool ParseScenario(const std::string &text, Scenario &s, std::string *error) {
   s = Scenario();
   if (!r.Keys(root, "scenario",
               {"name", "rig", "duration_s", "seed", "alignment", "stations", "report_errors", "lamps", "worn", "path",
-               "host_events", "head", "noise", "cadence", "source", "imu", "commands", "comment"}))
+               "host_events", "raw_moves", "station_moves", "head", "noise", "cadence", "source", "imu", "commands", "comment"}))
     return false;
   r.Require(root, "scenario", "name");
   r.Require(root, "scenario", "rig");
@@ -279,6 +279,40 @@ bool ParseScenario(const std::string &text, Scenario &s, std::string *error) {
       if (r.ok && e.kind != HostEventSpec::Recenter && !(e.duration_s > 0)) r.Fail(w + ".duration_s is not > 0");
       if (r.ok && !s.host_events.empty() && e.t_s < s.host_events.back().t_s) r.Fail(w + ".t_s is before the event before it");
       s.host_events.push_back(e);
+    }
+  }
+
+  if (const JVal *l = r.List(root, "scenario", "raw_moves")) {
+    for (size_t i = 0; i < l->a.size() && r.ok; i++) {
+      const JVal &v = l->a[i];
+      std::string w = At("raw_moves", i);
+      if (!r.Keys(v, w, {"t_s", "yaw_deg", "tilt_deg", "tilt_axis_deg", "t_m"})) break;
+      RawMoveSpec e;
+      r.Require(v, w, "t_s");
+      r.Num(v, w, "t_s", e.t_s);
+      r.Num(v, w, "yaw_deg", e.yaw_deg);
+      r.Num(v, w, "tilt_deg", e.tilt_deg);
+      r.Num(v, w, "tilt_axis_deg", e.tilt_axis_deg);
+      r.Vec(v, w, "t_m", e.t_m);
+      if (r.ok && !s.raw_moves.empty() && e.t_s < s.raw_moves.back().t_s) r.Fail(w + ".t_s is before the move before it");
+      s.raw_moves.push_back(e);
+    }
+  }
+
+  if (const JVal *l = r.List(root, "scenario", "station_moves")) {
+    for (size_t i = 0; i < l->a.size() && r.ok; i++) {
+      const JVal &v = l->a[i];
+      std::string w = At("station_moves", i);
+      if (!r.Keys(v, w, {"t_s", "station", "by_m"})) break;
+      StationMoveSpec e;
+      for (const char *k : {"t_s", "station", "by_m"}) r.Require(v, w, k);
+      r.Num(v, w, "t_s", e.t_s);
+      r.Str(v, w, "station", e.station);
+      r.Vec(v, w, "by_m", e.by_m);
+      bool known = false;
+      for (const StationSpec &st : s.stations) known = known || st.serial == e.station;
+      if (r.ok && !known) r.Fail(w + ".station names no station: \"" + e.station + "\"");
+      s.station_moves.push_back(e);
     }
   }
 

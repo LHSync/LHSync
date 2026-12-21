@@ -60,15 +60,15 @@ class ReferenceFrame {
     C = C_;
     t = oref_ - C_ * o_;
   }
-  // Gravity tilt applied after the level, from the next Update.
+  // The gravity tilt levels the frame in place of the room file's level, from the next Update.
   void SetGravity(bool on, const M3 &tilt) {
     grav_ = on;
     G_ = tilt;
   }
   const M3 &gravity() const { return GC_; }        // gravity tilt in use; identity when none
-  M3 Anchored() const { return f_.level * Cs_; }  // raw to reference frame, levelled, before the gravity tilt
+  M3 Anchored() const { return f_.level * Cs_; }  // raw to reference frame with the room file's level
+  const M3 &Turn() const { return Cs_; }          // raw to reference frame before any level
   int ok() const { return ok_; }                  // 1 accepted, 0 rejected, -1 not updated yet
-  double deg() const { return deg_; }
   void Reset();
 
  private:
@@ -79,7 +79,6 @@ class ReferenceFrame {
   bool grav_ = false;
   V3 o_, oref_;
   int ok_ = -1;
-  double deg_ = 0;
   std::string left_;
   double miss_ = 0;
   bool room_ = false, refit_ = false;

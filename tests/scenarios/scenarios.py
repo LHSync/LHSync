@@ -203,6 +203,83 @@ def scenarios():
     s["noise"] = {"ping_rate_hz": 4, "rtt_stall_share": 0.05, "rtt_stall_s": 0.05}
     out.append(s)
 
+    # Changes of space or place during a session.
+    s = base("raw_space_raised_50cm", "The lighthouse driver places raw space anew at 200 s, 0.5 m higher: the kept "
+             "height of the alignment before it must not hold off the one after it.")
+    s["raw_moves"] = [{"t_s": 200, "t_m": [0.0, 0.5, 0.0]}]
+    out.append(s)
+
+    s = base("recenter_5deg_25cm", "Headset space moved by 5 deg and 0.25 m at 120 s: a pose delay estimate after it "
+             "must not bring back the sightings of the space before it.")
+    s["host_events"] = [{"kind": "recenter", "t_s": 120, "yaw_deg": 5, "t_m": [0.25, 0.0, 0.0]}]
+    out.append(s)
+
+    s = base("recenter_180deg_worn", "Two stations facing each other, a worn tracker; headset space turned by 180 deg "
+             "at 120 s: the tracker's poses against the head's of before must not vote for the mirrored alignment.")
+    s["stations"] = [station(1, (-2.5, 2.2, 0.0), channel=1), station(2, (2.5, 2.2, 0.0), channel=2)]
+    s["alignment"] = alignment((-2.5, 2.2, 0.0))
+    s["worn"] = [TRACKER]
+    s["host_events"] = [{"kind": "recenter", "t_s": 120, "yaw_deg": 180}]
+    out.append(s)
+
+    s = base("station_moved_40cm", "Someone moves station 2 by 0.4 m at 600 s: its measured place follows.", 1500)
+    s["station_moves"] = [{"t_s": 600, "station": "LHB-00000002", "by_m": [-0.283, 0.0, -0.283]}]
+    out.append(s)
+
+    imu = [{"device": 1, "mount_rot_deg": [0.0, 0.0, 8.0], "cal_bias_mps2": [0.12, -0.05, 0.08],
+            "cal_scale": [1.002, 0.998, 1.001], "head_imu_rot_deg": [0.0, 90.0, 0.0], "r_head_m": [0.01, -0.005, 0.02]},
+           {"device": 2, "mount_rot_deg": [10.0, 0.0, -5.0], "sway_period_s": 3.1, "cal_bias_mps2": [-0.08, 0.1, 0.03],
+            "cal_scale": [0.998, 1.003, 1.0], "head_imu_rot_deg": [20.0, -30.0, 10.0], "r_head_m": [0.0, 0.01, 0.05]}]
+    three = [station(1, S1, channel=1), station(2, S2, channel=2), station(3, (2.4, 2.2, -2.4), channel=3)]
+    s = base("level_imu_room_reset", "Three stations, two devices with IMUs; the lighthouse driver places raw space "
+             "anew at 150 s, tilted by 4 deg: the gravity filter starts over with the new reference frame.", 400)
+    s["stations"] = three
+    s["worn"] = [TRACKER, CONTROLLER]
+    s["imu"] = imu
+    s["raw_moves"] = [{"t_s": 150, "tilt_deg": 4.0, "tilt_axis_deg": 30.0}]
+    out.append(s)
+
+    s = base("level_cameras_then_imu", "Three stations, raw space tilted 2.5 deg, one device with an IMU: the cameras "
+             "level the frame first, then the gravity filter.", 400)
+    s["stations"] = copy.deepcopy(three)
+    s["alignment"]["tilt_deg"] = 2.5
+    s["alignment"]["tilt_axis_deg"] = 30.0
+    s["worn"] = [TRACKER]
+    s["imu"] = [imu[0]]
+    out.append(s)
+
+    square = [station(1, (-2.4, 2.2, -2.4), channel=1), station(2, (2.4, 2.2, -2.4), channel=2),
+              station(3, (2.4, 2.2, 2.4), channel=3), station(4, (-2.4, 2.2, 2.4), channel=4)]
+    s = base("four_stations_tilted", "Four stations in a square, raw space tilted 2.5 deg, a worn tracker: the "
+             "rotor check takes a turned first alignment back although the tilt lowers the right one's support.")
+    s["stations"] = square
+    s["alignment"] = alignment((-2.4, 2.2, -2.4))
+    s["alignment"]["tilt_deg"] = 2.5
+    s["alignment"]["tilt_axis_deg"] = 30.0
+    s["worn"] = [TRACKER]
+    out.append(s)
+
+    s = base("level_cameras_held_8deg", "A held room of four stations, raw space tilted 8 deg, no IMU: the cameras "
+             "level it (kLevelMaxHeld is 10 deg).")
+    s["stations"] = copy.deepcopy(square)
+    s["alignment"] = alignment((-2.4, 2.2, -2.4))
+    s["alignment"]["tilt_deg"] = 8.0
+    s["alignment"]["tilt_axis_deg"] = 30.0
+    s["source"] = {"origin": "openhouse", "held": True, "settled": True, "room": "room-0003"}
+    s["worn"] = [TRACKER]
+    out.append(s)
+
+    s = base("level_imu_held_6deg_two_devices", "The held room of four stations tilted by 6 deg with two devices with "
+             "IMUs: the gravity tilt comes while the first alignment is still off by the tilt, and pulls it in.")
+    s["stations"] = copy.deepcopy(square)
+    s["alignment"] = alignment((-2.4, 2.2, -2.4))
+    s["alignment"]["tilt_deg"] = 6.0
+    s["alignment"]["tilt_axis_deg"] = 30.0
+    s["source"] = {"origin": "openhouse", "held": True, "settled": True, "room": "room-0004"}
+    s["worn"] = [TRACKER, CONTROLLER]
+    s["imu"] = copy.deepcopy(imu)
+    out.append(s)
+
     # Each station lights one side of the room (60 deg cones).
     s = base("stations_minutes_apart", "Two stations in opposite corners, each lighting one side of the room: station "
              "1 seen from many head cells, station 2 about two minutes later from few.")

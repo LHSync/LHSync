@@ -268,13 +268,17 @@ void Solver::CheckIdentity(double now, const std::vector<std::string> &keys, con
     double dc, ds, mc = NAN, ms = NAN;
     std::string how;
     Id nw;
-    if (BodyFavours(x_, xs, dc, ds, how, &mc, &ms) == 1) {
+    const int body = BodyFavours(x_, xs, dc, ds, how, &mc, &ms);
+    // A tilt of raw space lowers the support of the right alignment and can leave that of a turned one. The support is
+    // not asked for when the worn devices favour the switch or the rotors name the stations clearly.
+    const bool sure = body == 2 || cur.gain >= kSwapClear;
+    if (body == 1) {
       std::vector<Field> g = told("body");
       AddBody(g, how, dc, ds, mc, ms);
       say("body " + who, "identity.mixed", g);
     } else if (Apart(xs, x_, S) < 0.3) {
       say("same " + who, "identity.mixed", told("no_fit"));
-    } else if (!(sc > 0 && sw >= kSwapFit * sc)) {
+    } else if (!sure && !(sc > 0 && sw >= kSwapFit * sc)) {
       std::vector<Field> g = told("worse");
       g.push_back(FInt("support", sw));
       g.push_back(FInt("current_support", sc));

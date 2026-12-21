@@ -293,6 +293,38 @@ struct Simulator::Impl {
     return J;
   }
 
+  // Raw space at time t from raw space at the start.
+  Sim3 RawAt(double t) const {
+    Sim3 M;
+    for (const RawMoveSpec &e : sc.raw_moves) {
+      if (e.t_s > t) break;
+      double th = e.tilt_deg / kDeg, ax = e.tilt_axis_deg / kDeg;
+      Sim3 step;
+      step.R = Ry(e.yaw_deg / kDeg) * Tilt(th * std::cos(ax), th * std::sin(ax));
+      step.t = e.t_m;
+      M = step * M;
+    }
+    return M;
+  }
+
+  // World to raw space at time t.
+  Sim3 WorldToRaw(double t) const { return RawAt(t) * W2R; }
+
+  V3 StationAt(size_t k, double t) const {
+    V3 p = sc.stations[k].p_m;
+    for (const StationMoveSpec &e : sc.station_moves)
+      if (e.t_s <= t && e.station == sc.stations[k].serial) p += e.by_m;
+    return p;
+  }
+
+  // Raw moves and station moves up to time t.
+  size_t MovesAt(double t) const {
+    size_t n = 0;
+    for (const RawMoveSpec &e : sc.raw_moves) n += e.t_s <= t;
+    for (const StationMoveSpec &e : sc.station_moves) n += e.t_s <= t;
+    return n;
+  }
+
   bool InBreak(double t) const {
     for (const HostEventSpec &e : sc.host_events)
       if (e.kind == HostEventSpec::Break && t >= e.t_s && t < e.t_s + e.duration_s) return true;
@@ -380,13 +412,14 @@ struct Simulator::Impl {
     snap.settled = ss.settled;
     snap.epoch = ss.epoch;
     snap.room = ss.room;
+    const Sim3 to_raw = WorldToRaw(t);
     for (size_t k = 0; k < sc.stations.size(); k++) {
       const StationSpec &st = sc.stations[k];
       Sim3 E = PlaceError(k, ss.draw);
       StationPose p;
       p.serial = st.serial;
-      p.p = W2R.Apply(E.Apply(st.p_m));
-      p.R = W2R.R * E.R * st_R[k];
+      p.p = to_raw.Apply(E.Apply(StationAt(k, t)));
+      p.R = to_raw.R * E.R * st_R[k];
       p.generation = st.generation == 1 ? Generation::V1 : Generation::V2;
       p.channel = st.generation == 2 ? st.channel : 0;
       snap.stations.push_back(p);
@@ -418,9 +451,9 @@ struct Simulator::Impl {
     return px >= 0 && py >= 0 && px < c.w && py < c.h;
   }
 
-  bool StationPixel(size_t k, int cam, const HeadPose &h, double &px, double &py, double &d) const {
+  bool StationPixel(size_t k, V3 station, int cam, const HeadPose &h, double &px, double &py, double &d) const {
     V3 dir;
-    if (!PointPixel(cam, h, sc.stations[k].p_m, px, py, d, &dir)) return false;
+    if (!PointPixel(cam, h, station, px, py, d, &dir)) return false;
     if (d > sc.noise.station_range_m) return false;
     double cone = std::cos(sc.noise.station_fov_deg / 2 / kDeg);
     return dot(st_R[k].col(2), dir) >= cone;  // dir: camera to station; the station faces -col(2)
@@ -450,7 +483,7 @@ struct Simulator::Impl {
     std::vector<Spot> spots;
     for (size_t k = 0; k < sc.stations.size(); k++) {
       double px, py, d;
-      if (!StationPixel(k, cam, h, px, py, d)) continue;
+      if (!StationPixel(k, StationAt(k, te), cam, h, px, py, d)) continue;
       if (sc.stations[k].generation == 1 && r_flash.Uniform() < z.sync_flash_share) {
         int n = (int)std::min(20000.0, std::max(1.0, std::round(z.sync_flash_area_m2 / (d * d * sr))));
         spots.push_back(MakeSpot(px, py, n, 255));
@@ -491,7 +524,9 @@ struct Simulator::Impl {
   }
 
   // Raw lighthouse space to headset space for the lighthouse devices near the head at time t.
-  Sim3 TrueAlignment(double t) const { return MoveAt(t) * DeviceError(AnglesAt(t).p).Inverse() * A0; }
+  Sim3 TrueAlignment(double t) const {
+    return MoveAt(t) * DeviceError(AnglesAt(t).p).Inverse() * A0 * RawAt(t).Inverse();
+  }
 
   const WornSpec *Worn(int device) const {
     for (const WornSpec &w : sc.worn)
@@ -605,7 +640,7 @@ bool Simulator::Init(const Scenario &scenario, const std::string &rig_text, std:
     Sim3 J0 = J;
     J = step * J;
     if (e.kind == HostEventSpec::Drift) m.moves.push_back({e.t_s, J, e.duration_s, J0, e.yaw_deg, e.t_m});
-    else m.moves.push_back({e.kind == HostEventSpec::Break ? e.t_s + e.duration_s : e.t_s, J});
+    else m.moves.push_back({e.kind == HostEventSpec::Break ? e.t_s + e.duration_s : e.t_s, J, 0, J0, 0, {}});
   }
   return true;
 }
@@ -621,7 +656,7 @@ StationSnapshot Simulator::Snapshot(double t) { return impl_->SnapshotAt(t); }
 
 bool Simulator::StationPixel(size_t k, int cam, const HeadPose &h, double &px, double &py) const {
   double d;
-  return impl_->StationPixel(k, cam, h, px, py, d);
+  return impl_->StationPixel(k, impl_->sc.stations[k].p_m, cam, h, px, py, d);
 }
 
 CameraFrame Simulator::MakeShortFrame(int cam, double te) {
@@ -820,7 +855,7 @@ bool Simulator::Run(const RunOptions &options, Metrics &mt, std::string *error) 
         e.kind = Ev::Body;
         e.t = s;
         e.dev = w.device;
-        e.p = m.W2R.Apply(m.DeviceError(pw).Apply(pw)) + noise;
+        e.p = m.WorldToRaw(s).Apply(m.DeviceError(pw).Apply(pw)) + noise;
         push(std::move(e));
       }
     }
@@ -848,8 +883,9 @@ bool Simulator::Run(const RunOptions &options, Metrics &mt, std::string *error) 
           e.kind = Ev::DevPose;
           e.t = s;
           e.dev = u.device;
-          e.p = m.W2R.Apply(p);
-          e.q = ToQuat(m.W2R.R * R);
+          const Sim3 to_raw = m.WorldToRaw(s);
+          e.p = to_raw.Apply(p);
+          e.q = ToQuat(to_raw.R * R);
           push(std::move(e));
         }
       }
@@ -884,7 +920,7 @@ bool Simulator::Run(const RunOptions &options, Metrics &mt, std::string *error) 
     StationSnapshot snap = m.SnapshotAt(t);
     Impl::SourceState ss = m.SourceAt(t);
     std::string key = std::to_string(ss.draw) + "/" + std::to_string(ss.epoch) + "/" + (ss.settled ? "1" : "0") + "/" +
-                      ss.room;
+                      ss.room + "/" + std::to_string(m.MovesAt(t));
     if (key != last_snap_key) {
       engine.SetStations(snap);
       last_snap_key = key;

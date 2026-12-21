@@ -32,7 +32,9 @@ bool Solver::Level(V3 pivot, LevelR &out) {
     for (size_t k = 0; k < S0.size(); k++) { S[k] = pivot + L * (S0[k] - pivot); Z[k] = L * Z0[k]; }
   };
   FitR f;
-  for (double gate : {6.0, GATE, 0.6}) {
+  // Above about 5 deg of tilt the 4-DOF fit holds two stations and misses the others by more than 6 deg. The first gate
+  // takes those in.
+  for (double gate : {16.0, 6.0, GATE, 0.6}) {
     level();
     f = Fit(x, S, Z, r, now, gate, nullptr, &pivot, DimGate());
     if (!f.ok) return false;

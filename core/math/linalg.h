@@ -22,8 +22,6 @@ bool Solve(const double A[kMaxDof][kMaxDof], const double *b, double *x, int n);
 // Inverse of a 3 x 3 matrix by cofactors. false when |det| is not above 1e-300.
 bool Inv3(const M3 &a, M3 &o);
 
-// In-place inverse of the n x n row-major matrix A: Gauss-Jordan with partial pivoting.
-bool Invert(std::vector<double> &A, int n);
 
 // Median of v; the mean of the two middle values for an even count; 0 for an empty v.
 double Median(std::vector<double> v);

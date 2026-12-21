@@ -97,7 +97,6 @@ class EngineCore {
   void Realign();
   // Realign, and drops the reference frame, its level and the measured station places; deletes room.json.
   void ResetRoom();
-  bool paused() const { return paused_; }
   // Status.
   struct Status {
     bool has_x = false, locked = false, cond = false, timing_learned = false;
@@ -124,10 +123,14 @@ class EngineCore {
     traits = traits_;
     return have_optics_;
   }
-  // Readings of the level applied to the reference frame: readings averaged and the tilt (deg) of the levelled frame.
+  // The camera readings averaged in the room file's level, and the tilt (deg) applied to lighthouse space, by the
+  // cameras or the gravity filter.
   void Level(int &readings, double &tilt_deg) const {
+    M3 C;
+    V3 t;
+    frame_.Rotation(C, t);
     readings = sfile_.level_n;
-    tilt_deg = TiltDeg(frame_.Anchored());
+    tilt_deg = TiltDeg(C);
   }
 
  private:
@@ -197,7 +200,6 @@ class EngineCore {
   double timing_said_ = NAN;   // pose delay of the last timing.estimate event (s)
   int brk_seen_ = 0, resets_seen_ = 0;
   StepStat last_st_;
-  bool has_last_st_ = false;
   std::atomic<long> nframes_{0};
   Spots spots_;  // under net_
   std::map<int, std::vector<std::pair<double, double>>> prev_big_;  // under net_: each camera's last steady lights
@@ -240,9 +242,11 @@ class EngineCore {
   void ClearAlignment();
   void Retime(double old_e, double new_e);
   bool CarryJump(const PoseBreak &pb);
+  void DropBefore(double t);
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.
   void LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
   void LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
+  int frame_resets_ = 0;   // room.reset so far: each gives another reference frame under the same anchor
   std::string left_seen_;  // the station the layout fit leaves out, since left_since_
   // Since when no fit holds, since when the frame tilts off level (-1: not).
   double left_since_ = 0, bad_since_ = -1, tilt_since_ = -1;
