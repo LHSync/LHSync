@@ -267,6 +267,8 @@ class Check(unittest.TestCase):
         self.outputs = package.headset_outputs()
         for out in self.outputs:
             write(os.path.join(self.stage, "headset-parts", out))
+        for rel in package.ROOT_FILES:
+            write(os.path.join(self.stage, *rel.split("/")))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -302,6 +304,13 @@ class Check(unittest.TestCase):
             "SHA256SUMS: " + missing,
         ])
 
+    def test_missing_license(self):
+        os.remove(os.path.join(self.stage, "third_party", "openvr", "LICENSE"))
+        code, out, err = run("check", "--stage", self.stage, "--iss", os.path.join(ROOT, "installer", "LHSync.iss"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out.splitlines(), ["stage: third_party/openvr/LICENSE",
+                                            "installer: third_party/openvr/LICENSE"])
+
     def test_script_without_headset_parts_line(self):
         iss = os.path.join(self.tmp.name, "x.iss")
         with open(iss, "w") as f:
@@ -309,7 +318,7 @@ class Check(unittest.TestCase):
                     'Source: "{#StageDir}\\*"; DestDir: "{app}\\headset-parts"\n')
         code, out, err = run("check", "--stage", self.stage, "--iss", iss)
         self.assertEqual(code, 1)
-        self.assertEqual(len(out.splitlines()), len(self.outputs))
+        self.assertEqual(len(out.splitlines()), len(self.outputs) + len(package.ROOT_FILES))
 
     def test_recursive_entry(self):
         iss = os.path.join(self.tmp.name, "x.iss")
@@ -321,7 +330,8 @@ class Check(unittest.TestCase):
     def test_appimage_missing_font_sdl2_license(self):
         listing = os.path.join(self.tmp.name, "appimage-files.txt")
         for rel in ("usr/share/lhsync/fonts/LiberationSans-Regular.ttf", "usr/share/lhsync/fonts/LiberationSans-Bold.ttf",
-                    "usr/share/lhsync/fonts/LICENSE", "usr/lib/libSDL2-2.0.so.0", "usr/lib/SDL2-LICENSE.txt"):
+                    "usr/share/lhsync/fonts/LICENSE", package.APP_LIB + "libSDL2-2.0.so.0",
+                    package.APP_LIB + "SDL2-LICENSE.txt", "usr/share/lhsync/third_party/openvr/LICENSE"):
             write_appimage_list(listing, skip=(rel,))
             code, out, err = run("check", "--appimage-list", listing)
             self.assertEqual(code, 1, rel)
@@ -461,7 +471,7 @@ class Sdl2(unittest.TestCase):
             write(lib)
             lic = os.path.join(t, "sdl2", "share", "licenses", "SDL2", "LICENSE.txt")
             write(lic, b"zlib")
-            self.assertEqual(os.path.normcase(package.find_sdl2_license(lib)), os.path.normcase(os.path.normpath(lic)))
+            self.assertEqual(os.path.normcase(package.find_license(lib, package.SDL2_LICENSE_CANDIDATES)), os.path.normcase(os.path.normpath(lic)))
 
 
 class AppImageDir(unittest.TestCase):
@@ -497,8 +507,10 @@ class AppImageDir(unittest.TestCase):
         code, out, err = run(*self.args())
         self.assertEqual(code, 0, err)
         files = package.files_under(self.appdir)
-        for rel in ("AppRun", "lhsync.desktop", "lhsync.svg", "usr/bin/lhsync", "usr/lib/libSDL2-2.0.so.0",
-                    "usr/lib/SDL2-LICENSE.txt", "usr/share/lhsync/lhsync/driver.vrdrivermanifest",
+        for rel in ("AppRun", "lhsync.desktop", "lhsync.svg", "usr/share/lhsync/lhsync/bin/lib/libSDL2-2.0.so.0",
+                    "usr/share/lhsync/lhsync/bin/lib/SDL2-LICENSE.txt", "usr/share/lhsync/lhsync.svg",
+                    "usr/share/lhsync/VERSION", "usr/share/lhsync/third_party/plutovg/source/FTL.TXT",
+                    "usr/share/lhsync/lhsync/driver.vrdrivermanifest",
                     "usr/share/lhsync/lhsync/bin/linux64/driver_lhsync.so",
                     "usr/share/lhsync/lhsync/bin/linux64/lhsync", "usr/share/lhsync/lhsync-monado",
                     "usr/share/lhsync/driver_lighthouse.so",
@@ -506,7 +518,9 @@ class AppImageDir(unittest.TestCase):
                     "usr/share/lhsync/fonts/LiberationSans-Bold.ttf", "usr/share/lhsync/fonts/LICENSE"):
             self.assertIn(rel, files)
         self.assertFalse([f for f in files if f.startswith("usr/share/lhsync/fonts/") and "Mono" in f])
-        with open(os.path.join(self.appdir, "usr", "lib", "libSDL2-2.0.so.0"), "rb") as f:
+        lib = os.path.join(self.appdir, *package.APP_LIB.split("/"))
+        self.assertEqual(sorted(n for n in os.listdir(lib)), ["SDL2-LICENSE.txt", "libSDL2-2.0.so.0"])
+        with open(os.path.join(lib, "libSDL2-2.0.so.0"), "rb") as f:
             self.assertEqual(f.read(), b"\x7fELF sdl2")
         with open(self.listing, encoding="utf-8") as f:
             self.assertEqual(f.read().splitlines(), files)
@@ -527,6 +541,20 @@ class AppImageDir(unittest.TestCase):
         code, out, err = run(*self.args())
         self.assertEqual(code, 1)
         self.assertIn("LICENSE: SHA-256 %s" % hashlib.sha256(b"other").hexdigest(), err)
+
+    def test_sdl2_compat_brings_sdl3(self):
+        write(self.sdl2, b"\x7fELF sdl2-compat \0libSDL3.so.0\0")
+        sdl3 = os.path.join(os.path.dirname(self.sdl2), "libSDL3.so.0")
+        code, out, err = run(*self.args())
+        self.assertEqual(code, 1)
+        self.assertIn("SDL3: %s is sdl2-compat, and %s does not exist" % (self.sdl2, sdl3), err)
+        write(sdl3, b"\x7fELF sdl3")
+        with mock.patch.object(package, "SDL3_LICENSE_CANDIDATES", (self.sdl2_license,)):
+            code, out, err = run(*self.args())
+        self.assertEqual(code, 0, err)
+        lib = os.path.join(self.appdir, *package.APP_LIB.split("/"))
+        self.assertEqual(sorted(os.listdir(lib)), ["SDL2-LICENSE.txt", "SDL3-LICENSE.txt", "libSDL2-2.0.so.0",
+                                                   "libSDL3.so.0"])
 
     def test_refuses_missing_sdl2(self):
         os.remove(self.sdl2)

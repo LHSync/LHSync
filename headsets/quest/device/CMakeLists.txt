@@ -53,4 +53,6 @@ lhsync_device_package(
     "t,644,lhsight.js=${SCRIPT}"
     "b,755,lhsyncd=$<TARGET_FILE:lhsyncd>"
     "b,755,frida-inject=${FRIDA_INJECT}"
+    "t,644,FRIDA-LICENSE.txt=${CMAKE_CURRENT_SOURCE_DIR}/FRIDA-LICENSE.txt"
+    "t,644,LICENSE=${LHSYNC_ROOT}/LICENSE"
   DEPENDS lhsyncd "${PROP}" "${SCRIPT}" "${FRIDA_INJECT}")

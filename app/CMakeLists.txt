@@ -48,9 +48,10 @@ if(LHSYNC_LINUX)
     target_link_libraries(lhsync_app PRIVATE lhsync_appcore ${SDL2_LIBRARIES} ${CMAKE_DL_LIBS})
   endif()
   set_target_properties(lhsync_app PROPERTIES OUTPUT_NAME "lhsync")
-  # libSDL2 beside the app (usr/lib of the AppImage) is found before the system's.
+  # The libraries of the package (bin/lib) are found before the system's. DT_RPATH, not DT_RUNPATH: it also counts for
+  # what a library opens itself, as sdl2-compat (libSDL2-2.0.so.0) does with libSDL3.so.0.
   set_target_properties(lhsync_app PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" BUILD_WITH_INSTALL_RPATH ON)
-  target_link_options(lhsync_app PRIVATE "-static-libstdc++" "-static-libgcc")
+  target_link_options(lhsync_app PRIVATE "-static-libstdc++" "-static-libgcc" "-Wl,--disable-new-dtags")
   return()
 endif()
 if(NOT WIN32)

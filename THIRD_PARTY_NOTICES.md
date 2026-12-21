@@ -1,6 +1,6 @@
 # Third-party notices
 
-LHSync contains the third-party components below. Each component's license file is in its folder under `third_party/`.
+LHSync contains the third-party components below. Each component's license file is in its folder under `third_party/`, in the repository and in the installed files.
 
 ## OpenVR
 
@@ -11,9 +11,9 @@ LHSync contains the third-party components below. Each component's license file 
 
 | File | SHA-256 |
 |---|---|
-| `third_party/openvr/LICENSE` | `9e6d1480fb68e86ceafed312f7e67dadcdc2a99b350b710d624b8f0f0f1a2329` |
-| `third_party/openvr/headers/openvr.h` | `641ef9791fa8a281c490c85337cb3cbea8929055cfad1c78275d26cef587884f` |
-| `third_party/openvr/headers/openvr_driver.h` | `914a17b6dbcc73d1cac5281d6253d5563879ec5029b5db43b9dfc6863b435528` |
+| `third_party/openvr/LICENSE` | `f56ff606104d4ef18e617921a75c73ad73b5a1a1d70c69590c29de16919e04ad` |
+| `third_party/openvr/headers/openvr.h` | `1e6ed57199896cc1f7c5484e50fa18955e97be15be690beb28d998c877ead7fd` |
+| `third_party/openvr/headers/openvr_driver.h` | `1036efe998d63e82d1d3db2b32a2f58df4a8eeaf5280f50aaf28220ff60a40ab` |
 | `third_party/openvr/lib/win64/openvr_api.lib` | `a0bf57c5920f569e8d21ab3e5bc95bac4b73e2016217f8b5b93495a2a7197bbb` |
 | `third_party/openvr/bin/win64/openvr_api.dll` | `bab8ac6ef64e68a9ca53315b0014d131088584b2efdfa6db511d67ec03cfcb4a` |
 
@@ -84,8 +84,8 @@ The build downloads these files, checks each against the SHA-256 below and puts 
 ### Frida
 
 - Source: https://github.com/frida/frida, release `17.10.0`, file `frida-inject-17.10.0-android-arm64.xz`
-- License: wxWindows Library Licence, Version 3.1
-- In: `LHSync-quest.zip` (`frida-inject`)
+- License: wxWindows Library Licence, Version 3.1 (`headsets/quest/device/FRIDA-LICENSE.txt`)
+- In: `LHSync-quest.zip` (`frida-inject`, `FRIDA-LICENSE.txt`)
 - SHA-256 of the unpacked file: `b71f0d1a75e444605ae57cdf80f21256ed056082f559dcecdb72ab8838549fb8` (`headsets/quest/device/CMakeLists.txt`)
 
 ### Android SDK Platform-Tools
@@ -121,5 +121,11 @@ The build downloads these files, checks each against the SHA-256 below and puts 
 ### SDL2
 
 - Source: the `libSDL2-2.0.so.0` of the Linux build image (`registry.gitlab.steamos.cloud/steamrt/sniper/sdk`) that `lhsync` links against
-- License: zlib License, installed as `usr/lib/SDL2-LICENSE.txt` (the license file of the image's SDL2)
-- In: `LHSync-x86_64.AppImage` (`usr/lib/libSDL2-2.0.so.0`)
+- License: zlib License, installed as `SDL2-LICENSE.txt` beside the library (the license file of the image's SDL2)
+- In: `LHSync-x86_64.AppImage` (`usr/share/lhsync/lhsync/bin/lib/`)
+
+### SDL3
+
+- Source: the `libSDL3.so.0` of the same image; its SDL2 is sdl2-compat, which runs on SDL3
+- License: zlib License, installed as `SDL3-LICENSE.txt` beside the library (the license file of the image's SDL3)
+- In: `LHSync-x86_64.AppImage` (`usr/share/lhsync/lhsync/bin/lib/`)
