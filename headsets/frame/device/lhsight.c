@@ -126,7 +126,8 @@ static pid_t xrservice_pid(void) {
   return found;
 }
 
-// The video node of each camera index, from XRService's log (the last start's lines): "TrackingCameraInit: index: 0.
+// The video node of each camera index, from XRService's log (the last start's lines):
+// "TrackingCameraInit: index: <index>. video device: <node>".
 static int camera_nodes(pid_t xr) {
   char dir[64], log[512] = "";
   snprintf(dir, sizeof dir, "/proc/%d/fd", xr);
