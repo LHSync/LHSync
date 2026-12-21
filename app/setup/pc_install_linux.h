@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "app/setup/adb.h"
+#include "platform/driver_link.h"
 
 namespace lhsync {
 namespace setup {
@@ -14,6 +15,7 @@ struct PcInstallOptions {
   std::string config_dir;     // <config>
   std::string payload_root;   // "" : no payload (Install and On fail)
   std::string vrpaths_file;   // openvrpaths.vrpath
+  std::string steam_dir;      // Steam's folder; "": ~/.steam/root
   // OpenXR active runtime manifests in order; the first that exists is the active one.
   std::vector<std::string> openxr_runtime_files;
   // Command of vrpathreg; "" : <first "runtime" entry of openvrpaths.vrpath>/bin/vrpathreg.sh.
@@ -33,6 +35,7 @@ struct PcFacts {
   bool driver_installed = false;
   bool monado_enabled = false;
   bool monado_pending = false;    // enabled, and this login has no STEAMVR_PATH for it yet (it comes with the next)
+  std::string update;             // version of the payload when the installed files are older; "" otherwise
 };
 
 class PcInstall {
@@ -57,6 +60,7 @@ class PcInstall {
 
  private:
   bool CopyPayload(std::string *error);
+  platform::DriverLink Link() const;
   enum class Reg { Done, Missing, Refused };  // Missing: no vrpathreg to run; Refused: it ran and failed
   Reg RunVrPathReg(const char *verb, std::string *error);
 

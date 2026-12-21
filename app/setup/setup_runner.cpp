@@ -168,14 +168,15 @@ void SetupRunner::PcRound(const Command *cmd) {
   PcFacts f = pc.Read();
   std::lock_guard<std::mutex> lock(mu_);
   if (ran) pc_error_ = ok ? std::string() : error;
-  bool shown = f.steamvr || f.monado_runtime;
+  bool shown = f.steamvr || f.monado_runtime || f.monado_enabled;
   if (shown != pc_shown_ || f.driver_installed != model_.pc_driver_installed ||
       f.monado_enabled != model_.monado_enabled || f.monado_pending != model_.monado_pending ||
-      pc_error_ != model_.pc_error) {
+      f.update != model_.pc_update || pc_error_ != model_.pc_error) {
     pc_shown_ = shown;
     model_.pc_driver_installed = f.driver_installed;
     model_.monado_enabled = f.monado_enabled;
     model_.monado_pending = f.monado_pending;
+    model_.pc_update = f.update;
     model_.pc_error = pc_error_;
     Changed();
   }

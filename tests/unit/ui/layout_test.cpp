@@ -392,6 +392,17 @@ TEST_CASE("modules: the rows for this computer say what the setting waits for an
   m.setup.monado_enabled = m.setup.monado_pending = true;
   Render(rc, app, m);
   CHECK(rc.FindText("Log out and in to finish.") != nullptr);
+  m.setup.monado_pending = false;
+  m.setup.pc_update = "2.1.0";
+  Render(rc, app, m);
+  CHECK(rc.FindText("Switch off and on to update to 2.1.0.") != nullptr);
+  m.setup.pc_driver_installed = true;
+  Render(rc, app, m);
+  CHECK(rc.FindText("Switch off and on to update to 2.1.0.") == nullptr);
+  CHECK(rc.FindText("2.1.0 is ready to install.") != nullptr);
+  CHECK(rc.FindText("Update") != nullptr);
+  CHECK(rc.FindText("Uninstall") != nullptr);
+  CHECK(TextsOnEachOther(rc) == "");
   m.setup.pc_error = "vrpathreg not found: openvrpaths.vrpath names no runtime";
   Render(rc, app, m);
   CHECK(rc.FindText("vrpathreg not found: openvrpaths.vrpath names no runtime") != nullptr);

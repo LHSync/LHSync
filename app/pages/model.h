@@ -123,6 +123,7 @@ struct SetupModel {
   bool pc_driver_installed = false;
   bool monado_enabled = false;
   bool monado_pending = false;  // on, from the next login
+  std::string pc_update;        // version this app brings when what is installed is older; empty: none
   std::string pc_error;         // reason of the last failed command of these rows; empty: none
 };
 

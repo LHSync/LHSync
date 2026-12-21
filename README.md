@@ -21,6 +21,8 @@ PC finds the base stations among them and aligns lighthouse space to the headset
    Monado is the active OpenXR runtime.
 3. Install the headset part on the headset from the same tab.
 
+To update, run the new AppImage and press **Update** on the **Modules** tab.
+
 ### Steam Frame: install script
 
 In the headset's terminal, as its user:

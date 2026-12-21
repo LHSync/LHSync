@@ -194,6 +194,8 @@ inline constexpr StringEntry kStrings[] = {
   {"modules.pc_driver", "SteamVR driver"},
   {"modules.pc_monado", "Run with WiVRn and Monado"},
   {"modules.pc_monado.pending", "Log out and in to finish."},
+  {"modules.pc_monado.update", "Switch off and on to update to {v}."},
+  {"modules.pc_update", "{v} is ready to install."},
   {"modules.device", "Headset"},
   {"modules.device.usb", "{model} over USB"},
   {"modules.device.network", "{model} over the network"},

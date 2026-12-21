@@ -1,4 +1,6 @@
 // PC install (Linux) in a temporary folder with a fake vrpathreg.sh.
+#include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -11,7 +13,9 @@
 #include <vector>
 
 #include "app/setup/pc_install_linux.h"
+#include "app/setup/setup_runner.h"
 #include "core/util/files.h"
+#include "platform/clock.h"
 #include "third_party/doctest/doctest.h"
 
 using namespace lhsync;
@@ -54,7 +58,13 @@ struct Sandbox {
     Write(payload / "lhsync" / "bin" / "linux64" / "driver_lhsync.so", "so");
     Write(payload / "lhsync" / "bin" / "linux64" / "lhsync", "#!/bin/sh\n", true);
     Write(payload / "lhsync-monado", "#!/bin/sh\n", true);
+    Write(payload / "driver_lighthouse.so", "shim");
     Write(payload / "headset-parts" / "part.zip", "zip");
+    Write(payload / "VERSION", "2.1.0\n");
+    // Steam with a SteamVR that has a base station driver.
+    Write(home / ".steam" / "root" / "steamapps" / "libraryfolders.vdf", "\"path\"\t\"" + (root / "library").string() + "\"\n");
+    Write(root / "library" / "steamapps" / "common" / "SteamVR" / "drivers" / "lighthouse" / "bin" / "linux64" /
+              "driver_lighthouse.so", "valve");
     WriteVrPaths("");
     std::string script =
         "#!/bin/sh\n"
@@ -78,6 +88,7 @@ struct Sandbox {
     o.config_dir = config.string();
     o.payload_root = payload.string();
     o.vrpaths_file = vrpaths.string();
+    o.steam_dir = (home / ".steam" / "root").string();
     o.openxr_runtime_files = {(config / "openxr" / "1" / "active_runtime.json").string(),
                               (root / "etc" / "openxr" / "1" / "active_runtime.json").string()};
     o.start = [this](const std::string &exe) {
@@ -129,7 +140,7 @@ TEST_CASE("pc_install: install, uninstall and a second install") {
         "Name=LHSync\n"
         "Comment=Lighthouse tracking for camera-tracked headsets\n"
         "Exec=\"" + (app / "lhsync" / "bin" / "linux64" / "lhsync").string() + "\"\n"
-        "Icon=lhsync\n"
+        "Icon=" + (app / "lhsync.svg").string() + "\n"
         "Categories=Utility;\n"
         "Terminal=false\n");
   CHECK(sb.Log() == "adddriver " + (app / "lhsync").string() + "\n");
@@ -261,14 +272,12 @@ TEST_CASE("pc_install: the autostart toggle") {
   REQUIRE(pc.UninstallDriver(&error));
   CHECK(fs::is_regular_file(app / "lhsync-monado"));
 
-  // "Log out and in" shows from when --autostart has written the variable until a login has it.
-  CHECK_FALSE(pc.Read().monado_pending);
+  // "Log out and in" shows from the variable's writing until a login has it.
   fs::path variable = sb.config / "environment.d" / "60-lhsync.conf";
-  Write(variable, "STEAMVR_PATH=x\n");
+  CHECK(fs::exists(variable));
   CHECK(pc.Read().monado_pending);
   {
     fs::path folder = sb.data / "LHSync" / "steamvr";
-    Write(folder / "drivers" / "lighthouse" / "bin" / "linux64" / "driver_lighthouse.real.so", "");
     const char *env = getenv("STEAMVR_PATH");
     const std::string saved = env ? env : "";
     setenv("STEAMVR_PATH", folder.c_str(), 1);
@@ -283,6 +292,90 @@ TEST_CASE("pc_install: the autostart toggle") {
   CHECK(sb.stopped[0] == "lhsync-monado");
   CHECK_FALSE(pc.Read().monado_enabled);
   CHECK_FALSE(fs::exists(app));  // (the driver is uninstalled too: nothing of LHSync's is left)
+}
+
+TEST_CASE("pc_install: the autostart toggle without SteamVR says so and stays off") {
+  Sandbox sb;
+  fs::remove_all(sb.root / "library");
+  PcInstall pc(sb.Options());
+  std::string error;
+  CHECK_FALSE(pc.SetMonado(true, &error));
+  CHECK(error == "SteamVR isn't installed");
+  CHECK_FALSE(pc.Read().monado_enabled);
+  CHECK(sb.started.empty());
+  CHECK_FALSE(fs::exists(sb.data / "LHSync" / "app"));
+}
+
+TEST_CASE("pc_install: turning the setting off ends lhsync-monado before the link is undone") {
+  Sandbox sb;
+  PcInstallOptions o = sb.Options();
+  fs::path variable = sb.config / "environment.d" / "60-lhsync.conf";
+  bool linked = false;
+  o.stop = [&](const std::string &) {
+    linked = fs::exists(variable);  // (an lhsync-monado that is still starting writes it again)
+    return 1;
+  };
+  PcInstall pc(o);
+  std::string error;
+  REQUIRE_MESSAGE(pc.SetMonado(true, &error), error);
+  REQUIRE_MESSAGE(pc.SetMonado(false, &error), error);
+  CHECK(linked);
+  CHECK_FALSE(fs::exists(variable));
+}
+
+TEST_CASE("pc_install: a newer payload updates what is installed") {
+  Sandbox sb;
+  PcInstall pc(sb.Options());
+  std::string error;
+  CHECK(pc.Read().update.empty());  // nothing is installed
+  REQUIRE_MESSAGE(pc.InstallDriver(&error), error);
+  CHECK(pc.Read().update.empty());
+  Write(sb.payload / "VERSION", "2.2.0\n");
+  Write(sb.payload / "lhsync" / "bin" / "linux64" / "driver_lhsync.so", "so 2.2.0");
+  CHECK(pc.Read().update == "2.2.0");
+  REQUIRE_MESSAGE(pc.InstallDriver(&error), error);
+  CHECK(pc.Read().update.empty());
+  CHECK(Read(sb.data / "LHSync" / "app" / "lhsync" / "bin" / "linux64" / "driver_lhsync.so") == "so 2.2.0");
+  Write(sb.payload / "VERSION", "2.1.0\n");
+  CHECK(pc.Read().update.empty());  // an older one is no update
+  fs::remove(sb.data / "LHSync" / "app" / "VERSION");
+  CHECK(pc.Read().update == "2.1.0");  // installed by a version that wrote none
+}
+
+TEST_CASE("pc_install: a full disk leaves openvrpaths.vrpath as it was") {
+  Sandbox sb;
+  PcInstall pc(sb.Options());
+  std::string error;
+  REQUIRE_MESSAGE(pc.InstallDriver(&error), error);
+  fs::remove_all(sb.runtime);
+  const std::string before = Read(sb.vrpaths);
+  // Writes past 16 bytes fail, as on a full disk.
+  rlimit old{};
+  REQUIRE(getrlimit(RLIMIT_FSIZE, &old) == 0);
+  auto handler = signal(SIGXFSZ, SIG_IGN);
+  rlimit small{16, old.rlim_max};
+  setrlimit(RLIMIT_FSIZE, &small);
+  bool ok = pc.UninstallDriver(&error);
+  setrlimit(RLIMIT_FSIZE, &old);
+  signal(SIGXFSZ, handler);
+  CHECK_FALSE(ok);
+  CHECK(error == "cannot write " + sb.vrpaths.string());
+  CHECK(Read(sb.vrpaths) == before);
+}
+
+TEST_CASE("pc_install: the rows stay while the setting is on") {
+  Sandbox sb;
+  std::string error;
+  REQUIRE_MESSAGE(PcInstall(sb.Options()).SetMonado(true, &error), error);
+  fs::remove(sb.vrpaths);  // SteamVR never started, and another OpenXR runtime is the active one
+  SetupRunner::Options o;
+  o.pc_rows = true;
+  o.pc = sb.Options();
+  SetupRunner runner(o);
+  runner.Start();
+  for (int i = 0; i < 200 && !runner.rounds(); i++) platform::SleepMs(10);
+  CHECK(runner.pc_rows_shown());
+  runner.Stop();
 }
 
 TEST_CASE("pc_install: OpenXR runtime manifests") {
