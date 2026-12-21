@@ -455,7 +455,6 @@ void EngineCore::ClearAlignment() {
   {
     std::lock_guard<std::mutex> g(st_m_);
     last_st_ = StepStat();
-    has_last_st_ = false;
   }
   have_applied_ = false;
   applied_ = X4{};
@@ -565,12 +564,12 @@ void EngineCore::SpotFields(const Spots &a, const Spots &b, std::vector<Field> &
 // The frame the gravity filter levels, with any number of stations.
 bool EngineCore::GravityFrame(M3 &C, M3 &turn, std::string &key) {
   if (!sfile_.loaded || frame_.ok() != 1) return false;
-  C = frame_.Anchored();
+  C = frame_.Turn();
   V3 t;
   frame_.Rotation(turn, t);
   turn = turn * T(C);
   Quat q = ToQuat(sfile_.anchor_R);
-  key = Fmt("%s %.5f %.5f %.5f %.5f", sfile_.anchor.c_str(), q.w, q.x, q.y, q.z);
+  key = Fmt("%s %.5f %.5f %.5f %.5f %d", sfile_.anchor.c_str(), q.w, q.x, q.y, q.z, frame_resets_);
   return true;
 }
 
@@ -646,6 +645,8 @@ void EngineCore::LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw,
     SaveRoom();
     bad_since_ = tilt_since_ = -1;
     left_since_ = now;
+    solver_.DropHeights();
+    frame_resets_++;
     emit_("room.reset", why);
     frame_.Update(raw);
     return;
@@ -721,6 +722,11 @@ bool EngineCore::TwoStations(const std::map<std::string, std::pair<V3, M3>> &raw
   return true;
 }
 
+// true when two measurements of a station's place are too far apart to be of one place.
+static bool Apart(double a, double sd_a, double b, double sd_b) {
+  return std::fabs(a - b) > kPlaceMoved && std::fabs(a - b) > kPlaceSigmas * std::hypot(sd_a, sd_b);
+}
+
 // The second station of a two-station fitted room where the cameras see it from the anchor (Tick passes it to the
 // solver).
 void EngineCore::PlaceStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
@@ -743,6 +749,8 @@ void EngineCore::PlaceStep(const std::map<std::string, std::pair<V3, M3>> &raw, 
   auto info = [](const PlaceM &p) { return 1 / (p.sd_d * p.sd_d) + 1 / (p.sd_h * p.sd_h); };
   auto &L = place_sess_[other];
   PlaceM m{std::min(a.t0, b.t0), now, d, v.y, sd_d, sd_h};
+  if (!L.empty() && (Apart(m.d, m.sd_d, L.back().d, L.back().sd_d) || Apart(m.h, m.sd_h, L.back().h, L.back().sd_h)))
+    L.clear();  // the station moved
   if (!L.empty() && m.t0 < L.back().t1) {
     if (info(m) > info(L.back())) L.back() = m;
   } else {
@@ -759,8 +767,7 @@ void EngineCore::PlaceStep(const std::map<std::string, std::pair<V3, M3>> &raw, 
   if (pr != place_prior_.end()) {
     const RoomFile::Place &p = pr->second;
     double gd = s.d - p.d, gh = s.h - p.h;
-    bool off = (std::fabs(gd) > kPlaceMoved && std::fabs(gd) > kPlaceSigmas * std::hypot(s.sd_d, p.sd_d)) ||
-               (std::fabs(gh) > kPlaceMoved && std::fabs(gh) > kPlaceSigmas * std::hypot(s.sd_h, p.sd_h));
+    bool off = Apart(s.d, s.sd_d, p.d, p.sd_d) || Apart(s.h, s.sd_h, p.h, p.sd_h);
     int &n = place_off_[other];
     n = off ? n + 1 : 0;
     if (n >= 3) {
@@ -871,6 +878,17 @@ Transform EngineCore::Tick(double now) {
   return out;
 }
 
+// The headset space moved at t. Drops the records paired with head poses before it: the worn devices' places and the
+// sightings of the pose delay estimate.
+void EngineCore::DropBefore(double t) {
+  {
+    std::lock_guard<std::mutex> g(body_m_);
+    while (!body_.empty() && body_.front().t < t) body_.pop_front();
+  }
+  std::lock_guard<std::mutex> g(net_);
+  timing_.DropBefore(t + pose_delay_);
+}
+
 // A jump between two poses under kBrkJumpGap apart: the head stayed, the headset space moved by J = pose_b *
 // pose_a'^-1, pose_a' the pose before the jump moved on to pose_b's time by its motion over the kJumpVelSpan before it.
 bool EngineCore::CarryJump(const PoseBreak &pb) {
@@ -888,6 +906,7 @@ bool EngineCore::CarryJump(const PoseBreak &pb) {
   double yaw = std::atan2(K.m[0][2] - K.m[2][0], K.m[0][0] + K.m[2][2]);
   V3 tj = pb.pb - Ry(yaw) * pa;
   solver_.Carry(pb.t, yaw, tj);
+  DropBefore(pb.t);
   if (have_applied_) {
     V3 tt = Ry(yaw) * V3{applied_[1], applied_[2], applied_[3]} + tj;
     applied_ = X4{applied_[0] + yaw, tt.x, tt.y, tt.z};
@@ -914,10 +933,9 @@ Transform EngineCore::TickStep(double now) {
     if (b != brk_seen_) {
       brk_seen_ = b;
       broke = true;
-      // A jump from one pose to the next moves the headset space up by the head's jump; after a gap of kBrkJumpGap or
-      // more the height change is unknown.
       PoseBreak pb = poses_.last_break();
-      solver_.PoseBreak(pb.t, NAN);
+      solver_.PoseBreak(pb.t);
+      DropBefore(pb.t);
       emit_("head.pose_break", {FNum("gap_s", pb.gap_s, 2), FNum("jump_cm", pb.dist_m * 100, 0),
                                 FNum("turn_deg", pb.deg, 1), FBool("carried", false)});
     }
@@ -979,6 +997,7 @@ Transform EngineCore::TickStep(double now) {
         sfile_.level = M3();  // lighthouse space as it is now; the level is found again
         sfile_.level_n = 0;
         SaveRoom();
+        solver_.DropHeights();
         emit_("room.anchor_moved", {FStr("anchor", sfile_.anchor)});
       }
     }
@@ -1053,7 +1072,6 @@ Transform EngineCore::TickStep(double now) {
     {
       std::lock_guard<std::mutex> g(st_m_);
       last_st_ = st;
-      has_last_st_ = true;
     }
     // Locked: align.station_fit and align.fit_report every 300 s and when the lock ends.
     auto fit_line = [&](const char *what) {

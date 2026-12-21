@@ -51,7 +51,6 @@ inline void CheckSameTraits(const RigTraits &a, const RigTraits &b) {
   CHECK(a.exact_time == b.exact_time);
   CHECK(a.dim_dots == b.dim_dots);
   CHECK(a.blob_px_max == b.blob_px_max);
-  CHECK(Same(a.source_area_max_m2, b.source_area_max_m2));
   REQUIRE(a.grid_periods_s.size() == b.grid_periods_s.size());
   for (size_t i = 0; i < a.grid_periods_s.size(); i++) CHECK(Same(a.grid_periods_s[i], b.grid_periods_s[i]));
 }

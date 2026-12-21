@@ -76,6 +76,7 @@ constexpr double kIdEvery = 10.0;   // s
 constexpr double kSwapGain = 0.10;  // score
 constexpr double kNamed = 0.05;     // score
 constexpr double kSwapFit = 0.7;    // share of the support
+constexpr double kSwapClear = 0.30;  // score. A gain this large switches without the kSwapFit support.
 
 // The layout check (Solver::CheckLayout), three or more stations: every kLayoutEvery s.
 constexpr double kLayoutEvery = 30.0;  // s

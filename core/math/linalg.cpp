@@ -113,37 +113,6 @@ bool Inv3(const M3 &a, M3 &o) {
   return true;
 }
 
-bool Invert(std::vector<double> &A, int n) {
-  std::vector<double> I(n * n, 0);
-  for (int i = 0; i < n; i++) I[i * n + i] = 1;
-  for (int c = 0; c < n; c++) {
-    int p = c;
-    for (int r = c + 1; r < n; r++)
-      if (std::fabs(A[r * n + c]) > std::fabs(A[p * n + c])) p = r;
-    if (std::fabs(A[p * n + c]) < 1e-300) return false;
-    for (int j = 0; j < n; j++) {
-      std::swap(A[p * n + j], A[c * n + j]);
-      std::swap(I[p * n + j], I[c * n + j]);
-    }
-    double d = A[c * n + c];
-    for (int j = 0; j < n; j++) {
-      A[c * n + j] /= d;
-      I[c * n + j] /= d;
-    }
-    for (int r = 0; r < n; r++) {
-      if (r == c) continue;
-      double f = A[r * n + c];
-      if (f == 0) continue;
-      for (int j = 0; j < n; j++) {
-        A[r * n + j] -= f * A[c * n + j];
-        I[r * n + j] -= f * I[c * n + j];
-      }
-    }
-  }
-  A.swap(I);
-  return true;
-}
-
 double Median(std::vector<double> v) {
   if (v.empty()) return 0;
   size_t n = v.size(), h = n / 2;

@@ -156,7 +156,7 @@ TEST_CASE("Solve") {
   CHECK(!Solve(S, b, x, 2));
 }
 
-TEST_CASE("Inv3 and Invert") {
+TEST_CASE("Inv3") {
   M3 a = Ry(0.4) * Tilt(0.1, -0.2);
   a.m[0][0] *= 2;
   M3 ai;
@@ -164,15 +164,9 @@ TEST_CASE("Inv3 and Invert") {
   M3 id = a * ai;
   for (int i = 0; i < 3; i++)
     for (int j = 0; j < 3; j++) CHECK(id.m[i][j] == doctest::Approx(i == j ? 1 : 0).epsilon(1e-12));
-  std::vector<double> v = {a.m[0][0], a.m[0][1], a.m[0][2], a.m[1][0], a.m[1][1], a.m[1][2], a.m[2][0], a.m[2][1], a.m[2][2]};
-  REQUIRE(Invert(v, 3));
-  for (int i = 0; i < 3; i++)
-    for (int j = 0; j < 3; j++) CHECK(v[i * 3 + j] == doctest::Approx(ai.m[i][j]).epsilon(1e-12));
   M3 z;
   z.m[2][2] = 0;
   CHECK(!Inv3(z, ai));
-  std::vector<double> zero(9, 0.0);
-  CHECK(!Invert(zero, 3));
 }
 
 TEST_CASE("Median") {

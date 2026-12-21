@@ -78,7 +78,6 @@ The payload of the `C` line, JSON:
 | `frames.periods_s` | optional: the periods (s) the short frames can have; without it LHSync learns the period |
 | `dots` | optional: `dim` when spots under the bright threshold count; default `bright` |
 | `blob_px_max` | optional, default 400: larger blobs (px) are not spots |
-| `source_area_max_m2` | optional, default 0.008: larger light sources (m²) are not stations |
 
 `core/rig/parse_lhsync.cpp` is the reader; its error text names the field it refuses.
 

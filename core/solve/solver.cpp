@@ -44,9 +44,7 @@ void Solver::Clear() {
   amb_state_ = 0;
   tie_since_ = -1;
   kept_said_ = -1e18;
-  held_h_.clear();  // the kept height is dropped
-  held_t_ = -1e18;
-  has_unc_ = false;
+  DropHeights();
 }
 
 void Solver::Add(double t, V3 o, V3 d, double gt, int cam, bool bright, double sr) {
@@ -179,23 +177,40 @@ void Solver::Carry(double t, double yaw, V3 T) {
   }
 }
 
-void Solver::PoseBreak(double t, double dy) {
-  brk_ = since_ = std::max(since_, t);
-  last_acq_ = -1e18;
-  has_acq_x_ = false;
+void Solver::PoseBreak(double t) {
+  StationsMoved(t);
+  DropHeights();  // how far the headset space moved up is unknown
+}
+
+void Solver::DropHeights() {
+  held_h_.clear();
+  held_t_ = -1e18;
   has_unc_ = false;
-  // The headset space moved up dy: the held heights move with it. dy NaN: the held heights are dropped.
-  if (std::isnan(dy)) {
-    held_h_.clear();
-    held_t_ = -1e18;
-    return;
+}
+
+// Called when the worn devices favour the current alignment over a candidate with more support. The candidate has the
+// stations at each other's places, and the right alignment is close to the current one but outside the gate of the
+// running fit. Refits the current alignment with wider gates. The result is taken when its support is at least kSwapFit
+// of the candidate's (sa) and at least what a far candidate needs.
+void Solver::Regain(double now, int cur, int sa) {
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  Stations(keys, S, Z);
+  Rays r = GetRays(std::max(now - ACQ_WIN, since_));
+  X4 x = x_;
+  for (double gate : {16.0, 6.0, GATE, 0.6}) {
+    FitR f = Fit(x, S, Z, r, now, gate, nullptr, nullptr, DimGate());
+    if (!f.ok) return;
+    x = f.x;
   }
-  int d = (int)std::lround(dy / kHeightBin);
-  if (d) {
-    std::map<int, double> h;
-    for (auto &kv : held_h_) h[kv.first + d] = kv.second;
-    held_h_.swap(h);
-  }
+  int support = ThinnedScore(x, now);
+  double dn, dc;
+  std::string how;
+  if (support < 2 * ACQ || support < kSwapFit * sa || !(support > kBeat * cur + kBeatMargin) || BodyFavours(x, x_, dn, dc, how) == 2) return;
+  emit_("align.regained", {FNum("yaw_deg", x[0] * kDeg, 2), FNum("tx_m", x[1], 3), FNum("ty_m", x[2], 3),
+                           FNum("tz_m", x[3], 3), FInt("support", support), FInt("current_support", cur)});
+  Reset(x);
+  since_ = brk_;
 }
 
 // About 1 Hz. The solver's clock is the time of the newest sighting; without new sightings nothing ages out or is
@@ -411,6 +426,7 @@ StepStat Solver::Step(double /*now*/) {
           AddBody(f, how, dn, dc, ma, mc);
           emit_("align.candidate_refused", f);
         }
+        Regain(now, cur, sa);
       } else {
         std::vector<Field> f{FNum("yaw_deg", xa[0] * kDeg, 2), FNum("tx_m", xa[1], 3), FNum("ty_m", xa[2], 3),
                              FNum("tz_m", xa[3], 3), FInt("support", sa), FInt("tight", tight),

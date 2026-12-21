@@ -37,7 +37,10 @@ constexpr double kSigTilt = 0.05, kTauTilt = 300;
 constexpr double kSigGx = 0.5;         // 0.5 m/s^2 (3 deg): spread of the sideways part of gravity before data
 constexpr double kKeepSd = 0.05;       // 0.05 m/s^2: offsets with at most this spread are written to gravity.json
 constexpr double kApplySd = 0.25;      // 0.25 deg: a tilt with at most this spread is applied
-constexpr double kStopFactor = 1.5;    // an applied tilt stops at a spread above kApplySd * kStopFactor
+// 4: a tilt of at least this many times its spread is applied before the spread is down to kApplySd. One device starts at
+// 0.3 deg (kSigTilt) and takes about 230 s to reach kApplySd.
+constexpr double kApplySds = 4;
+constexpr double kStopFactor = 1.5;    // an applied tilt stops when it misses both limits by this factor
 // 1200 s, 0.12 deg: a tilt applied for kHoldAfter with a spread of at most kHoldSd is held for the reference frame.
 constexpr double kHoldAfter = 1200, kHoldSd = 0.12;
 // 0.3 deg, 3: a held tilt is let go when a fit that could be applied (state 0) is further from it than kReleaseDeg and

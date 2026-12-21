@@ -16,7 +16,6 @@ struct RigTraits {
   std::vector<double> grid_periods_s;   // s, periods the short-frame grid can have; empty: learned
   bool dim_dots = false;                // spots under the bright threshold always count
   int blob_px_max = 400;                // px, larger blobs are not spots
-  double source_area_max_m2 = 0.008;    // m^2, larger light sources are not stations
 };
 
 struct RigParser {

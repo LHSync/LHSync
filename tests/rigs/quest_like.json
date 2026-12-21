@@ -11,7 +11,6 @@
  },
  "dots": "bright",
  "blob_px_max": 400,
- "source_area_max_m2": 0.008,
  "cameras": [
   {
    "id": 2,

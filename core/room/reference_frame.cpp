@@ -145,11 +145,10 @@ void ReferenceFrame::Update(const StationMap &raw) {
     listener_(c);
   }
   ok_ = ok;
-  deg_ = ang;
   if (ok) {
     Cs_ = Cs;
     GC_ = grav_ ? G_ : M3();
-    C_ = GC_ * f_.level * Cs;
+    C_ = (grav_ ? G_ : f_.level) * Cs;
     o_ = o;
     oref_ = f_.anchor_p;
   } else {
@@ -163,7 +162,7 @@ void ReferenceFrame::Reset() {
   Cs_ = C_ = GC_ = M3();
   o_ = oref_ = V3{};
   ok_ = -1;
-  deg_ = miss_ = 0;
+  miss_ = 0;
   left_.clear();
 }
 

@@ -595,10 +595,11 @@ void GravityFilter::Report(double now) {
   }
   f.ok = true;
   double deg = std::hypot(f.tx, f.tz) * kDeg;
-  int state = f.sd > kApplySd * (applying_ ? kStopFactor : 1) ? 1
-              : deg > kMaxTilt                                 ? 2
-              : std::fabs(g / kG - 1) > kMaxGErr               ? 3
-                                                               : 0;
+  double slack = applying_ ? kStopFactor : 1;
+  int state = f.sd > kApplySd * slack && deg * slack < kApplySds * f.sd ? 1
+              : deg > kMaxTilt                                          ? 2
+              : std::fabs(g / kG - 1) > kMaxGErr                        ? 3
+                                                                        : 0;
   if (rec_) rec_(now, Fmt("I gravity %.5f %.5f %.4f %.4f %d %d", f.tx * kDeg, f.tz * kDeg, f.sd, g, f.devs, state));
   if (held_ && state == 0) {
     double off = std::hypot(f.tx - held_tx_, f.tz - held_tz_) * kDeg;

@@ -145,5 +145,4 @@ TEST_CASE("lhsync_rig defaults") {
   CHECK(!traits.dim_dots);
   CHECK(traits.grid_periods_s.empty());
   CHECK(traits.blob_px_max == 400);
-  CHECK(traits.source_area_max_m2 == 0.008);
 }

@@ -21,6 +21,9 @@ void Solver::Hypotheses(const Rays &r, const std::vector<V3> &S, std::vector<X4>
   H.clear();
   size_t N = r.size(), K = S.size();
   if (N < 2 || K < 2) return;
+  // Each ray pair is tried on every ordered pair of stations. With more than four stations fewer ray pairs are drawn,
+  // so the number of hypotheses stays near that of four.
+  if (K > 4) M = std::max(400, (int)(M * 12 / (K * (K - 1))));
   std::uniform_int_distribution<size_t> U(0, N - 1);
   const double c10 = std::cos(10 / kDeg);
   std::vector<std::pair<size_t, size_t>> pr;

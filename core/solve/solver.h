@@ -78,7 +78,9 @@ class Solver {
   void SetFramePeriod(double p) { frame_p_ = p; }  // s between short frames
   void AddFrame(double t, double g, int cam, V3 o, const M3 &R);  // every short frame; camera pose in headset space
   void SetInImage(std::function<bool(int cam, V3 d)> f) { in_image_ = std::move(f); }
-  void PoseBreak(double t, double dy = 0);  // dy: m the headset space moved up; NaN unknown
+  void PoseBreak(double t);
+  // Forgets the kept height. For a change of the stations' heights.
+  void DropHeights();
   // The headset space moved by J = (Ry(yaw), T) at t: the rays and camera frames before t, the alignments held and the
   // held heights move with it.
   void Carry(double t, double yaw, V3 T);
@@ -200,6 +202,7 @@ class Solver {
   // The bright rays of r (kBright); all of r when under 5% of 200 or more rays are bright (starved).
   Rays Bright(const Rays &r) const;
   bool Acquire(double now, X4 &best, int &bs, int &tight);
+  void Regain(double now, int cur, int sa);
   int ThinnedScore(const X4 &x, double now);
   // 1: the lighthouse devices worn or held favour a, 2: b, 0: neither.
   int BodyFavours(const X4 &a, const X4 &b, double &da, double &db, std::string &how, double *ma = nullptr,
