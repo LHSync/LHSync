@@ -698,7 +698,8 @@ void EngineCore::RoomStep(const std::map<std::string, std::pair<V3, M3>> &raw, d
   // A room that turns about one of its stations leaves that station in its place.
   bool turned = least > kRoomTurned && off <= kRoomTurnOff * least;
   if (known >= 2 && (moved == known || turned) && frame_.layout()) {
-    frame_.Refit(turned ? T(turn) : M3());
+    // turn holds the frame's rotation twice: as a plain matrix its rounding error grows threefold with each refit.
+    frame_.Refit(turned ? ToM3(ToQuat(T(turn))) : M3());
     frame_.Update(raw);
     steady_.clear();  // the steady places start again in the moved map
     emit_("room.map_moved", {FNum("miss_mm", frame_.miss() * 1000, 1)});
