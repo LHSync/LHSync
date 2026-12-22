@@ -47,6 +47,15 @@ void Solver::Clear() {
   DropHeights();
 }
 
+void Solver::DropStations() {
+  fix_.clear();
+  stale_.clear();
+  layout_said_.clear();
+  std::lock_guard<std::mutex> g(m_);
+  S_.clear();
+  ch_.clear();
+}
+
 void Solver::Add(double t, V3 o, V3 d, double gt, int cam, bool bright, double sr) {
   std::lock_guard<std::mutex> g(m_);
   rt_.push_back(t); ro_.push_back(o); rd_.push_back(d); rg_.push_back(gt); rc_.push_back(cam); rb_.push_back(bright);

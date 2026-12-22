@@ -68,7 +68,7 @@ bool ReferenceFrame::Layout(const StationMap &raw, M3 &Cs, V3 &o, std::string &l
                             double &miss) const {
   std::vector<std::string> keys;
   std::vector<V3> a, b;
-  M3 prev = Cs_;
+  M3 prev = turn_ * Cs_;
   for (auto &kv : raw) {
     auto r = f_.ref.find(kv.first);
     if (r == f_.ref.end()) continue;
@@ -129,6 +129,7 @@ void ReferenceFrame::Update(const StationMap &raw) {
     }
     left_ = left;
     refit_ = false;
+    turn_ = M3();
   } else {
     auto it = raw.find(f_.anchor);
     if (it == raw.end()) return;
@@ -161,6 +162,7 @@ void ReferenceFrame::Update(const StationMap &raw) {
 void ReferenceFrame::Reset() {
   Cs_ = C_ = GC_ = M3();
   o_ = oref_ = V3{};
+  turn_ = M3();
   ok_ = -1;
   miss_ = 0;
   left_.clear();
