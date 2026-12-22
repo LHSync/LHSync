@@ -1254,7 +1254,7 @@ TEST_CASE("service: controller relay on: capture from the start, relay hello, th
   CHECK(RelayCapture(c));
   CHECK(c.status.get("relay")->get("error")->s.empty());
   CHECK(c.status.get("settings")->get("controller_relay")->b);
-  CHECK(c.HasEvent("link.relay"));
+  CHECK(c.WaitFor([&] { return c.HasEvent("link.relay"); }, 10));  // goes out after the status
   CHECK(hs.relay_lines() == std::vector<std::string>{"K"});
   CHECK(host.capture_starts() == 1);
   CHECK(host.capture_ends() == 0);

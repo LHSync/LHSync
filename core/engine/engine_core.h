@@ -95,7 +95,7 @@ class EngineCore {
   void SetPaused(bool p) { paused_ = p; }
   // Drops the sightings, the alignment, the applied transform, the kept height and the headset's saved alignment.
   void Realign();
-  // Realign, and drops the reference frame, its level and the measured station places; deletes room.json.
+  // Realign, and drops the stations, the reference frame, its level and the measured station places; deletes room.json.
   void ResetRoom();
   // Status.
   struct Status {
@@ -239,6 +239,7 @@ class EngineCore {
   std::atomic<bool> hs_new_{false};
   void ApplyHeadset();
   void ApplyTiming();  // pose_delay_ of the current streamer from timings_, or the default (st_m_ held)
+  void LeaveRoom();
   void ClearAlignment();
   void Retime(double old_e, double new_e);
   bool CarryJump(const PoseBreak &pb);
@@ -246,7 +247,7 @@ class EngineCore {
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.
   void LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
   void LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
-  int frame_resets_ = 0;   // room.reset so far: each gives another reference frame under the same anchor
+  int frame_resets_ = 0;   // room.reset and room.changed so far: each can give another frame under the same anchor
   std::string left_seen_;  // the station the layout fit leaves out, since left_since_
   // Since when no fit holds, since when the frame tilts off level (-1: not).
   double left_since_ = 0, bad_since_ = -1, tilt_since_ = -1;

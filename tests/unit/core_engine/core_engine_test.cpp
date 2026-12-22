@@ -418,6 +418,83 @@ TEST_CASE("engine rule: a room change against room.json resets the room") {
   CHECK(text.find("room-b") != std::string::npos);
 }
 
+TEST_CASE("engine rule: the frame follows a held room that its driver levels") {
+  for (int count : {2, 3}) {
+    CAPTURE(count);
+    Sink sink;
+    Engine e(Engine::Config(), sink);
+    EngineCore *core = EngineProbe::Last();
+    REQUIRE(core);
+    StationSnapshot s = TwoStations(true);
+    s.origin = StationOrigin::OpenHouse;
+    s.held = true;
+    if (count == 3) {
+      StationPose c = s.stations[1];
+      c.serial = "LHB-00000003";
+      c.p = {2, 2.2, -2};
+      s.stations.push_back(c);
+    }
+    e.SetStations(s);
+    e.Tick(1);
+    std::vector<std::string> keys;
+    std::vector<V3> S0, S1, Z;
+    EngineProbe::solver(*core).Stations(keys, S0, Z);
+    REQUIRE((int)S0.size() == count);
+    // 45 steps of 0.2 deg about the first station, which stays in its place.
+    const StationSnapshot start = s;
+    const V3 pivot = start.stations[0].p;
+    M3 turn;
+    s.settled = false;
+    for (int i = 1; i <= 45; i++) {
+      turn = Tilt(0.2 * i / kDeg, 0);
+      for (size_t k = 0; k < s.stations.size(); k++) {
+        s.stations[k].p = turn * (start.stations[k].p - pivot) + pivot;
+        s.stations[k].R = turn * start.stations[k].R;
+      }
+      e.SetStations(s);
+      e.Tick(1 + i);
+    }
+    s.settled = true;
+    e.SetStations(s);
+    e.Tick(47);
+    CHECK(TiltDeg(turn) == doctest::Approx(9.0));
+    EngineProbe::solver(*core).Stations(keys, S1, Z);
+    REQUIRE(S1.size() == S0.size());
+    for (size_t k = 0; k < S0.size(); k++) CHECK(norm(S1[k] - S0[k]) < 1e-6);
+    M3 C, now;
+    std::string key;
+    REQUIRE(e.GravityFrame(C, now, key));
+    CHECK(RotDeg(C * turn) < 1e-4);
+  }
+}
+
+TEST_CASE("engine rule: another room drops the stations and the gravity frame of the one before") {
+  Sink sink;
+  Engine e(Engine::Config(), sink);
+  EngineCore *core = EngineProbe::Last();
+  REQUIRE(core);
+  StationSnapshot s = TwoStations(true);
+  s.origin = StationOrigin::OpenHouse;
+  s.held = true;
+  s.room = "room-a";
+  e.SetStations(s);
+  e.Tick(1);
+  M3 C, turn;
+  std::string key_a, key_b;
+  REQUIRE(e.GravityFrame(C, turn, key_a));
+  // The new room starts at the same anchor (the station nearest the origin), and the other station is gone.
+  s.room = "room-b";
+  s.stations.erase(s.stations.begin());
+  e.SetStations(s);
+  e.Tick(2);
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  EngineProbe::solver(*core).Stations(keys, S, Z);
+  CHECK(keys == std::vector<std::string>{"LHB-00000002"});
+  REQUIRE(e.GravityFrame(C, turn, key_b));
+  CHECK(key_a != key_b);
+}
+
 TEST_CASE("engine: Realign keeps the pose delays and drops the saved stations") {
   Sink sink;
   Engine::Config cfg;

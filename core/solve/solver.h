@@ -68,6 +68,7 @@ class Solver {
   void SetMotion(MotionFn f) { motion_ = std::move(f); }
   void Reset(const X4 &x);
   void Clear();  // drops the sightings and the alignment; the stations stay
+  void DropStations();  // drops the stations, their channels and their measured places
   // g: the frame time on the headset's clock (s; NaN while the frame grid is unknown).
   void Add(double t, V3 o, V3 d, double g, int cam, bool bright, double sr);
   void Replace(double from, const std::vector<double> &T, const std::vector<V3> &O, const std::vector<V3> &D,
@@ -94,6 +95,7 @@ class Solver {
     refused_until_ = until;
     refused_wins_ = 0;
   }
+  void DropRefusal() { refused_until_ = -1e18; }
   StepStat Step(double now);
   bool has_x() const { return has_x_; }
   size_t rays() const { std::lock_guard<std::mutex> g(m_); return rt_.size(); }
