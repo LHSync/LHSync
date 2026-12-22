@@ -218,6 +218,46 @@ TEST_CASE("two stations facing each other, no worn device: no time on the mirror
   CHECK(m.max_error_after_lock_cm < 10);
 }
 
+TEST_CASE("stations that fit one another's places when turned: no time on a turned alignment") {
+  // Without a device the tie waits for the rotor check; without channels, for the devices worn.
+  const std::string square[] = {"-2.4,2.2,-2.4", "2.4,2.2,-2.4", "2.4,2.2,2.4", "-2.4,2.2,2.4"};
+  const std::string triangle[] = {"-2.4,2.2,-1.4", "2.4,2.2,-1.4", "0.0,2.2,2.757"};
+  std::vector<std::string> places(square, square + 4);
+  std::string worn, tilt;
+  bool channels = true;
+  double most_cm = 50;
+  SUBCASE("a square, no worn device") {}
+  SUBCASE("a triangle, no worn device") { places.assign(triangle, triangle + 3); }
+  SUBCASE("a square, worn devices, no channels") {
+    channels = false;
+    worn = R"(,"worn":[{"device":1,"offset_m":[0.0,-0.75,0.1],"rate_hz":10},{"device":2,"offset_m":[0.25,-0.45,-0.35],"rate_hz":10}])";
+  }
+  SUBCASE("a square tilted 8 deg, worn devices: their motion rules out the turned fits the tilt favours") {
+    worn = R"(,"worn":[{"device":1,"offset_m":[0.0,-0.75,0.1],"rate_hz":10}])";
+    tilt = R"(,"tilt_deg":8.0,"tilt_axis_deg":30.0)";
+    most_cm = 150;  // the tilt alone, until the cameras level the room
+  }
+  for (int seed = 1; seed <= 4; seed++) {
+    CAPTURE(seed);
+    std::string text = R"({"name":"turned","rig":"frame_like.json","duration_s":60,"seed":)" + std::to_string(seed) +
+                       R"(,"alignment":{"yaw_deg":37.0,"t_m":[-2.3,0.0,-2.5])" + tilt + R"(},"stations":[)";
+    for (size_t i = 0; i < places.size(); i++) {
+      const std::string n = std::to_string(i + 1);
+      text += (i ? "," : "") + std::string(R"({"serial":"LHB-0000000)") + n + R"(","p_m":[)" + places[i] +
+              R"(],"aim_m":[0.0,1.0,0.0])" + (channels ? ",\"channel\":" + n : "") + "}";
+    }
+    text += "]" + worn + "}";
+    Simulator sim;
+    Make(sim, text, "frame_like.json");
+    RunOptions opt;
+    Metrics m;
+    std::string err;
+    REQUIRE_MESSAGE(sim.Run(opt, m, &err), err);
+    CHECK(m.first_lock_s < (tilt.empty() ? 20 : 40));
+    CHECK(m.max_error_after_lock_cm < most_cm);
+  }
+}
+
 TEST_CASE("scenario validation names the unknown key") {
   Scenario sc;
   std::string err;

@@ -165,7 +165,7 @@ class Solver {
   X4 refused_best_{};       // its alignment
   int refused_wins_ = 0;    // acquisitions without a fit in which a refused candidate had the support to take over
   bool acq_forced_ = false;  // the last acquisition replaced the current fit by the mirror check
-  bool acq_wait_ = false;    // the last acquisition's mirror tie waits for the rotor check: no candidate
+  bool acq_wait_ = false;    // the last acquisition's mirror tie waits for more evidence: no candidate
   double tie_since_ = -1;    // time of the first acquisition of the waiting mirror tie; -1: none
   bool acq_dim_ = false;  // the last acquisition used dim rays (Bright): it needs twice the support
   std::atomic<bool> starved_{false};  // under 5% of 200 or more recent rays are bright
@@ -209,6 +209,7 @@ class Solver {
   // 1: the lighthouse devices worn or held favour a, 2: b, 0: neither.
   int BodyFavours(const X4 &a, const X4 &b, double &da, double &db, std::string &how, double *ma = nullptr,
                   double *mb = nullptr) const;
+  bool MotionDenies(const X4 &x) const;
   void CheckMirror(X4 &best, int &bs, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, const Rays &t,
                    double now);
   void CheckIdentity(double now, const std::vector<std::string> &keys, const std::vector<V3> &S, const std::vector<V3> &Z);

@@ -53,8 +53,10 @@ constexpr size_t kAcqMinRays = 30;    // bright rays an acquisition needs.
 // Of two acquisition candidates with the same score, the later one replaces the earlier one when its sightings within
 // TIGHT_DEG at all stations together exceed kAcqTieTight times the earlier one's.
 constexpr int kAcqTieTight = 2;
+constexpr double kTurnMiss = 0.5;     // m. Largest difference in spacing or height of two station pairs that can swap.
 constexpr double kMirrorSame = 0.3;   // m. A mirror fit this close to the best fit is the same fit.
-constexpr double kMirrorWait = 30.0;  // s an undecided mirror tie without a current fit waits for the rotor check.
+// s an undecided mirror tie without a current fit waits. The rotor check needs up to 50 s at the Quest's frame rate.
+constexpr double kMirrorWait = 60.0;
 
 // The camera level (Solver::Level, Solver::LevelAxis).
 constexpr double SIG_LEVEL = 1.0 / kDeg;   // rad. Prior of the tilt step.
@@ -93,6 +95,8 @@ constexpr double kBodyNear = 1.0;   // m
 constexpr double kBodyGap = 1.0;    // m
 constexpr double kBodyMoved = 2.0;  // m
 constexpr double kBodyCorr = 0.2;   // correlation
+constexpr double kMotionMoved = 1.0;  // m. Head path Solver::MotionDenies needs.
+constexpr double kMotionCorr = 0.6;   // correlation at the best yaw it needs.
 
 // The kept height: the time the locked and pinned fit held each height (kHeightBin steps).
 constexpr double kHeightBin = 0.05;    // m
