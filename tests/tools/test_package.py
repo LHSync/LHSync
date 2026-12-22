@@ -60,6 +60,26 @@ def make_pe(version=None):
     return headers + bytes(rsrc)
 
 
+def make_elf(*needed, tail=b""):
+    """Bytes of a 64-bit x86-64 shared library whose dynamic section needs the libraries named, followed by tail."""
+    base = 0x400000
+    strtab = b"\0"
+    offsets = []
+    for name in needed:
+        offsets.append(len(strtab))
+        strtab += name.encode() + b"\0"
+    str_off = 64 + 2 * 56
+    dyn_off = str_off + len(strtab)
+    dynamic = b"".join(struct.pack("<qQ", 1, o) for o in offsets)
+    dynamic += struct.pack("<qQ", 5, base + str_off) + struct.pack("<qQ", 10, len(strtab)) + struct.pack("<qQ", 0, 0)
+    size = dyn_off + len(dynamic)
+    header = b"\x7fELF\x02\x01\x01" + bytes(9)
+    header += struct.pack("<HHIQQQIHHHHHH", 3, 62, 1, 0, 64, 0, 0, 64, 56, 2, 64, 0, 0)
+    load = struct.pack("<IIQQQQQQ", 1, 4, 0, base, base, size, size, 0x1000)
+    dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_off, base + dyn_off, base + dyn_off, len(dynamic), len(dynamic), 8)
+    return header + load + dyn + strtab + dynamic + tail
+
+
 def write(path, data=b"x"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
@@ -457,6 +477,11 @@ class FetchFonts(unittest.TestCase):
 
 
 class Sdl2(unittest.TestCase):
+    def test_elf_needed(self):
+        self.assertEqual(package.elf_needed(make_elf("libSDL2-2.0.so.0", "libm.so.6", "libc.so.6")),
+                         ["libSDL2-2.0.so.0", "libm.so.6", "libc.so.6"])
+        self.assertEqual(package.elf_needed(make_elf()), [])
+
     def test_ldd_output(self):
         text = ("\tlinux-vdso.so.1 (0x00007ffd)\n"
                 "\tlibSDL2-2.0.so.0 => /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0 (0x00007f00)\n"
@@ -489,7 +514,7 @@ class AppImageDir(unittest.TestCase):
         self.fonts = os.path.join(t, "fonts")
         self.font_pin = make_fonts(self.fonts)
         self.sdl2 = os.path.join(t, "sdl2", "libSDL2-2.0.so.0.3200.10")
-        write(self.sdl2, b"\x7fELF sdl2")
+        write(self.sdl2, make_elf("libm.so.6", "libdl.so.2", "libpthread.so.0", "libc.so.6"))
         self.sdl2_license = os.path.join(t, "sdl2", "LICENSE.txt")
         write(self.sdl2_license, b"zlib license")
         self.appdir = os.path.join(t, "AppDir")
@@ -520,8 +545,8 @@ class AppImageDir(unittest.TestCase):
         self.assertFalse([f for f in files if f.startswith("usr/share/lhsync/fonts/") and "Mono" in f])
         lib = os.path.join(self.appdir, *package.APP_LIB.split("/"))
         self.assertEqual(sorted(n for n in os.listdir(lib)), ["SDL2-LICENSE.txt", "libSDL2-2.0.so.0"])
-        with open(os.path.join(lib, "libSDL2-2.0.so.0"), "rb") as f:
-            self.assertEqual(f.read(), b"\x7fELF sdl2")
+        with open(os.path.join(lib, "libSDL2-2.0.so.0"), "rb") as f, open(self.sdl2, "rb") as g:
+            self.assertEqual(f.read(), g.read())
         with open(self.listing, encoding="utf-8") as f:
             self.assertEqual(f.read().splitlines(), files)
         code, out, err = run("check", "--appimage-list", self.listing)
@@ -543,18 +568,52 @@ class AppImageDir(unittest.TestCase):
         self.assertIn("LICENSE: SHA-256 %s" % hashlib.sha256(b"other").hexdigest(), err)
 
     def test_sdl2_compat_brings_sdl3(self):
-        write(self.sdl2, b"\x7fELF sdl2-compat \0libSDL3.so.0\0")
+        write(self.sdl2, make_elf("libdl.so.2", "libc.so.6", tail=b"libSDL3.so.0\0"))
         sdl3 = os.path.join(os.path.dirname(self.sdl2), "libSDL3.so.0")
         code, out, err = run(*self.args())
         self.assertEqual(code, 1)
-        self.assertIn("SDL3: %s is sdl2-compat, and %s does not exist" % (self.sdl2, sdl3), err)
-        write(sdl3, b"\x7fELF sdl3")
+        self.assertIn("SDL3: %s is sdl2-compat, and %s does not exist; give --sdl3 <file>" % (self.sdl2, sdl3), err)
+        write(sdl3, make_elf("libm.so.6", "libc.so.6"))
         with mock.patch.object(package, "SDL3_LICENSE_CANDIDATES", (self.sdl2_license,)):
             code, out, err = run(*self.args())
         self.assertEqual(code, 0, err)
         lib = os.path.join(self.appdir, *package.APP_LIB.split("/"))
         self.assertEqual(sorted(os.listdir(lib)), ["SDL2-LICENSE.txt", "SDL3-LICENSE.txt", "libSDL2-2.0.so.0",
                                                    "libSDL3.so.0"])
+
+    def test_refuses_sdl3_that_links_desktop_libraries(self):
+        # The SDL3 of the Linux build image: sdl2-compat aborts the app on a PC without libdecor.
+        write(self.sdl2, make_elf("libdl.so.2", "libc.so.6", tail=b"libSDL3.so.0\0"))
+        image_sdl3 = os.path.join(os.path.dirname(self.sdl2), "libSDL3.so.0")
+        write(image_sdl3, make_elf("libm.so.6", "libasound.so.2", "libX11.so.6", "libdecor-0.so.0", "libc.so.6"))
+        built = os.path.join(self.tmp.name, "sdl3", "lib", "libSDL3.so.0")
+        write(built, make_elf("libm.so.6", "libc.so.6"))
+        write(os.path.join(self.tmp.name, "sdl3", "share", "licenses", "SDL3", "LICENSE.txt"), b"zlib license")
+        code, out, err = run(*self.args())
+        self.assertEqual(code, 1)
+        self.assertIn("%s needs libasound.so.2, libX11.so.6, libdecor-0.so.0 and does not load" % image_sdl3, err)
+        self.assertIn("installer/appimage/build-sdl3.sh", err)
+        self.assertFalse(os.path.exists(self.appdir))
+        code, out, err = run(*self.args(), "--sdl3", built)
+        self.assertEqual(code, 0, err)
+        lib = os.path.join(self.appdir, *package.APP_LIB.split("/"))
+        with open(os.path.join(lib, "libSDL3.so.0"), "rb") as f, open(built, "rb") as g:
+            self.assertEqual(f.read(), g.read())
+        with open(os.path.join(lib, "SDL3-LICENSE.txt"), "rb") as f:
+            self.assertEqual(f.read(), b"zlib license")
+
+    def test_refuses_sdl2_that_links_desktop_libraries(self):
+        write(self.sdl2, make_elf("libX11.so.6", "libc.so.6"))
+        code, out, err = run(*self.args())
+        self.assertEqual(code, 1)
+        self.assertIn("%s needs libX11.so.6 and does not load" % self.sdl2, err)
+        self.assertNotIn("build-sdl3.sh", err)
+
+    def test_refuses_sdl2_that_is_no_elf_library(self):
+        write(self.sdl2, b"not a library")
+        code, out, err = run(*self.args())
+        self.assertEqual(code, 1)
+        self.assertIn("%s: not a 64-bit little-endian ELF file" % self.sdl2, err)
 
     def test_refuses_missing_sdl2(self):
         os.remove(self.sdl2)

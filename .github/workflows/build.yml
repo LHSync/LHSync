@@ -215,8 +215,11 @@ jobs:
         with:
           name: headset-parts
           path: headset-parts
+      # The image's SDL3 links X11, Wayland, libdecor, ALSA and PulseAudio; this one opens them at run time.
+      - name: Build SDL3 for the AppImage
+        run: sh installer/appimage/build-sdl3.sh build/packaging/sdl3 build/packaging/sdl3-build
       - name: Lay out the AppDir
-        run: python3 tools/package.py appimage-dir --build-dir build/linux --headset-parts headset-parts --fonts build/packaging/fonts --out build/packaging/AppDir --list-out build/packaging/out/appimage-files.txt
+        run: python3 tools/package.py appimage-dir --build-dir build/linux --headset-parts headset-parts --fonts build/packaging/fonts --sdl3 build/packaging/sdl3/lib/libSDL3.so.0 --out build/packaging/AppDir --list-out build/packaging/out/appimage-files.txt
       - name: Build LHSync-x86_64.AppImage
         run: sh installer/appimage/build.sh build/packaging/AppDir build/packaging/out/LHSync-x86_64.AppImage build/packaging/tools
       - name: Release check (AppImage)

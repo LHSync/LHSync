@@ -126,6 +126,8 @@ The build downloads these files, checks each against the SHA-256 below and puts 
 
 ### SDL3
 
-- Source: the `libSDL3.so.0` of the same image; its SDL2 is sdl2-compat, which runs on SDL3
-- License: zlib License, installed as `SDL3-LICENSE.txt` beside the library (the license file of the image's SDL3)
+- Source: https://github.com/libsdl-org/SDL, release `release-3.4.22`, file `SDL3-3.4.22.tar.gz`, built by `installer/appimage/build-sdl3.sh`; the image's SDL2 is sdl2-compat, which runs on SDL3
+- Version: 3.4.22
+- License: zlib License, installed as `SDL3-LICENSE.txt` beside the library (`LICENSE.txt` of the archive)
+- SHA-256 of the archive: `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427`
 - In: `LHSync-x86_64.AppImage` (`usr/share/lhsync/lhsync/bin/lib/`)

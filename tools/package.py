@@ -23,7 +23,8 @@ Install layout (stage folder and LHSync-windows.zip):
 AppDir of LHSync-x86_64.AppImage:
   AppRun, lhsync.desktop, lhsync.svg
   usr/share/lhsync/        payload, which the Modules tab installs: lhsync/ (driver folder, bin/linux64/driver_lhsync.so,
-                           bin/linux64/lhsync, bin/lib/ with SDL2, SDL3 when that SDL2 needs it, and their licenses),
+                           bin/linux64/lhsync, bin/lib/ with SDL2, SDL3 when that SDL2 needs it, and their licenses;
+                           these libraries need only glibc),
                            lhsync-monado, driver_lighthouse.so, headset-parts/, fonts/ (Liberation Sans Regular and Bold, LICENSE),
                            lhsync.svg, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, third_party/
 
@@ -72,8 +73,11 @@ SDL3_LICENSE = "SDL3-LICENSE.txt"
 SDL2_LICENSE_CANDIDATES = ("{lib}/../share/licenses/SDL2/LICENSE.txt", "{lib}/../../share/licenses/SDL2/LICENSE.txt",
                            "/usr/share/doc/libsdl2-2.0-0/copyright", "/usr/share/licenses/sdl2/LICENSE.txt",
                            "/usr/share/licenses/SDL2/LICENSE.txt", "/usr/share/licenses/sdl2-compat/LICENSE.txt")
-SDL3_LICENSE_CANDIDATES = ("/usr/share/doc/libsdl3-0/copyright", "/usr/share/licenses/sdl3/LICENSE.txt",
-                           "/usr/share/licenses/sdl3/LICENSE")
+SDL3_LICENSE_CANDIDATES = ("{lib}/../share/licenses/SDL3/LICENSE.txt", "/usr/share/doc/libsdl3-0/copyright",
+                           "/usr/share/licenses/sdl3/LICENSE.txt", "/usr/share/licenses/sdl3/LICENSE")
+# The libraries a library in bin/lib may need: those of glibc, which every PC has. sdl2-compat aborts the app when its
+# SDL3 needs another one that the PC lacks.
+GLIBC_LIBRARIES = ("libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "ld-linux-x86-64.so.2")
 FONT_NAMES = ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LICENSE")
 
 # Path prefixes (relative to the repository root, "/" separated) of the tracked files each binary is built from.
@@ -696,6 +700,40 @@ def needs_sdl3(sdl2):
         return SDL3_SONAME.encode() in f.read()
 
 
+def elf_needed(data):
+    """The DT_NEEDED entries of a 64-bit little-endian ELF image, in order. Refused when data is no such image."""
+    if data[:4] != b"\x7fELF" or data[4:6] != b"\x02\x01":
+        raise Refused("not a 64-bit little-endian ELF file")
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    loads = []
+    dynamic = None
+    for i in range(phnum):
+        p_type, _, p_offset, p_vaddr, _, p_filesz = struct.unpack_from("<IIQQQQ", data, phoff + i * phentsize)
+        if p_type == 1:  # PT_LOAD
+            loads.append((p_vaddr, p_filesz, p_offset))
+        elif p_type == 2:  # PT_DYNAMIC
+            dynamic = (p_offset, p_filesz)
+    if dynamic is None:
+        return []
+    tags = []
+    for off in range(dynamic[0], dynamic[0] + dynamic[1], 16):
+        tag, value = struct.unpack_from("<qQ", data, off)
+        if tag == 0:  # DT_NULL
+            break
+        tags.append((tag, value))
+    strtab = [value for tag, value in tags if tag == 5]  # DT_STRTAB
+    if not strtab:
+        raise Refused("ELF dynamic section without DT_STRTAB")
+    for vaddr, size, offset in loads:
+        if vaddr <= strtab[0] < vaddr + size:
+            base = offset + strtab[0] - vaddr
+            break
+    else:
+        raise Refused("ELF string table address 0x%x is outside every segment" % strtab[0])
+    return [data[base + value:data.index(b"\0", base + value)].decode() for tag, value in tags if tag == 1]
+
+
 def find_license(library, candidates):
     """The first file of candidates that exists for the library; None when none does."""
     lib = os.path.dirname(os.path.realpath(library))
@@ -767,14 +805,37 @@ def cmd_appimage_dir(a):
             errors.append("SDL2 license: none of %s exists; give --sdl2-license <file>"
                           % ", ".join(SDL2_LICENSE_CANDIDATES))
     libraries = [(sdl2, SDL2_SONAME, 0o755), (sdl2_license, SDL2_LICENSE, 0o644)]
-    if sdl2 and needs_sdl3(sdl2):
-        sdl3 = os.path.join(os.path.dirname(sdl2), SDL3_SONAME)
-        sdl3_license = find_license(sdl3, SDL3_LICENSE_CANDIDATES)
+    sdl3 = None
+    if a.sdl3:
+        sdl3 = os.path.abspath(a.sdl3)
         if not os.path.isfile(sdl3):
-            errors.append("SDL3: %s is sdl2-compat, and %s does not exist" % (sdl2, sdl3))
-        elif sdl3_license is None:
+            errors.append("SDL3: %s does not exist" % sdl3)
+            sdl3 = None
+    elif sdl2 and needs_sdl3(sdl2):
+        sdl3 = os.path.join(os.path.dirname(sdl2), SDL3_SONAME)
+        if not os.path.isfile(sdl3):
+            errors.append("SDL3: %s is sdl2-compat, and %s does not exist; give --sdl3 <file>" % (sdl2, sdl3))
+            sdl3 = None
+    if sdl3:
+        sdl3_license = find_license(sdl3, SDL3_LICENSE_CANDIDATES)
+        if sdl3_license is None:
             errors.append("SDL3 license: none of %s exists" % ", ".join(SDL3_LICENSE_CANDIDATES))
         libraries += [(sdl3, SDL3_SONAME, 0o755), (sdl3_license, SDL3_LICENSE, 0o644)]
+    for library in (sdl2, sdl3):
+        if library is None:
+            continue
+        with open(library, "rb") as f:
+            data = f.read()
+        try:
+            other = [n for n in elf_needed(data) if n not in GLIBC_LIBRARIES]
+        except Refused as e:
+            errors.append("%s: %s" % (library, e))
+            continue
+        if other:
+            errors.append("%s needs %s and does not load on a PC without them; a library in bin/lib may need only %s%s"
+                          % (library, ", ".join(other), ", ".join(GLIBC_LIBRARIES),
+                             "; installer/appimage/build-sdl3.sh builds an SDL3 that opens them at run time, give it "
+                             "with --sdl3" if library == sdl3 else ""))
     if errors:
         raise Refused("\n".join(errors))
 
@@ -894,6 +955,8 @@ def parser():
     s.add_argument("--sdl2", help="libSDL2-2.0.so.0 to bundle (default: the library `ldd` resolves for lhsync)")
     s.add_argument("--sdl2-license", help="SDL2 license text (default: the first that exists of: %s)"
                    % ", ".join(SDL2_LICENSE_CANDIDATES))
+    s.add_argument("--sdl3", help="libSDL3.so.0 to bundle (default: for an sdl2-compat SDL2, the libSDL3.so.0 beside "
+                   "it); license: the first that exists of: %s" % ", ".join(SDL3_LICENSE_CANDIDATES))
     s.add_argument("--no-source-check", action="store_true",
                    help="skip the age check against tracked sources (for a checkout without git)")
     s.set_defaults(func=cmd_appimage_dir)
