@@ -440,12 +440,12 @@ TEST_CASE("engine rule: the frame follows a held room that its driver levels") {
     std::vector<V3> S0, S1, Z;
     EngineProbe::solver(*core).Stations(keys, S0, Z);
     REQUIRE((int)S0.size() == count);
-    // 16 steps of 0.2 deg about the first station, which stays in its place.
+    // 45 steps of 0.2 deg about the first station, which stays in its place.
     const StationSnapshot start = s;
     const V3 pivot = start.stations[0].p;
     M3 turn;
     s.settled = false;
-    for (int i = 1; i <= 16; i++) {
+    for (int i = 1; i <= 45; i++) {
       turn = Tilt(0.2 * i / kDeg, 0);
       for (size_t k = 0; k < s.stations.size(); k++) {
         s.stations[k].p = turn * (start.stations[k].p - pivot) + pivot;
@@ -456,8 +456,8 @@ TEST_CASE("engine rule: the frame follows a held room that its driver levels") {
     }
     s.settled = true;
     e.SetStations(s);
-    e.Tick(18);
-    CHECK(TiltDeg(turn) == doctest::Approx(3.2));
+    e.Tick(47);
+    CHECK(TiltDeg(turn) == doctest::Approx(9.0));
     EngineProbe::solver(*core).Stations(keys, S1, Z);
     REQUIRE(S1.size() == S0.size());
     for (size_t k = 0; k < S0.size(); k++) CHECK(norm(S1[k] - S0[k]) < 1e-6);
@@ -482,15 +482,15 @@ TEST_CASE("engine rule: another room drops the stations and the gravity frame of
   M3 C, turn;
   std::string key_a, key_b;
   REQUIRE(e.GravityFrame(C, turn, key_a));
-  // The new room starts at the same anchor, and one of the stations is gone.
+  // The new room starts at the same anchor (the station nearest the origin), and the other station is gone.
   s.room = "room-b";
-  s.stations.pop_back();
+  s.stations.erase(s.stations.begin());
   e.SetStations(s);
   e.Tick(2);
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   EngineProbe::solver(*core).Stations(keys, S, Z);
-  CHECK(keys == std::vector<std::string>{"LHB-00000001"});
+  CHECK(keys == std::vector<std::string>{"LHB-00000002"});
   REQUIRE(e.GravityFrame(C, turn, key_b));
   CHECK(key_a != key_b);
 }
