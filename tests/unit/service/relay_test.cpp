@@ -153,7 +153,7 @@ TEST_CASE("link relay: the relay hello goes to a part with a key while relay lin
     CHECK_FALSE(r.link->SendRelay("D 0"));
     r.link->SetRelay(true, &key);
     REQUIRE(WaitUntil([&] { return r.relay() == LinkRelay::Ready; }));
-    CHECK(r.events.Has("link.relay id="));
+    CHECK(WaitUntil([&] { return r.events.Has("link.relay id="); }));  // goes out after the status
     CHECK(r.link->SendRelay("D 0"));
     CHECK(r.link->SendRelay("D 1"));
     REQUIRE(WaitUntil([&] { return r.hs.relay_lines().size() == 3; }));
