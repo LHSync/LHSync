@@ -182,8 +182,8 @@ class EngineCore {
   uint64_t epoch_raw_ = 0, epoch_ = 0;  // the source's epoch: as set, and as Tick last saw it
   bool have_epoch_ = false;
   std::map<std::string, V3> epoch_places_;  // each station's raw place when Tick saw the epoch_ first
-  // Held room: each station's steady place (raw lighthouse space), the mean of the places its source gave at the
-  // settled solver steps, over the last kSteadySteps of them at most.
+  // Held room: each station's steady place (reference frame before the level), the mean of the places its source gave
+  // at the last kSteadySteps settled solver steps.
   struct Steady { V3 p; double n = 0; int off = 0; };
   std::map<std::string, Steady> steady_;
   std::map<std::string, std::pair<V3, M3>> placed_;  // the stations as the solver gets them: raw_, steady places in a held room
@@ -252,6 +252,11 @@ class EngineCore {
   // Since when no fit holds, since when the frame tilts off level (-1: not).
   double left_since_ = 0, bad_since_ = -1, tilt_since_ = -1;
   void RoomStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
+  bool FollowRoom(const std::map<std::string, std::pair<V3, M3>> &raw);
+  // A station's own mean change against its place (m, rad).
+  struct Own { V3 p, turn; double n = 0; };
+  std::map<std::string, Own> own_;
+  M3 turn_said_;  // the frame's turn at the last room.map_moved event
   std::map<std::string, V3> room_said_;  // each station's place when its room.map_station_moved event went out
   double room_saved_ = -1e18;
   bool room_dirty_ = false;

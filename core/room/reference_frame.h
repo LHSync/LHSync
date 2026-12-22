@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/math/mat.h"
+#include "core/math/quat.h"
 #include "core/math/vec.h"
 #include "core/room/room_file.h"
 #include "core/room/constants.h"
@@ -42,11 +43,12 @@ class ReferenceFrame {
     room_ = on;
   }
   bool room() const { return room_; }
-  // The next Update fits a held room again. turn: the frame's turn as the stations' orientations give it. The places of
-  // two stations, or of stations in a line, give the turn about +y only.
-  void Refit(const M3 &turn = M3()) {
-    refit_ = true;
-    turn_ = turn;
+  // Turns the frame about a point in it, then shifts it (before the level).
+  void Move(const M3 &turn, V3 about, V3 shift) {
+    const V3 oref = about + turn * (oref_ - about) + shift;  // where the raw point o_ goes now
+    Cs_ = ToM3(ToQuat(turn * Cs_));
+    o_ = o_ - T(Cs_) * (oref - oref_);
+    C_ = (grav_ ? G_ : f_.level) * Cs_;
   }
   const std::string &left() const { return left_; }  // station the layout fit leaves out, "" for none
   double miss() const { return miss_; }              // m, largest miss of the stations the layout fit keeps
@@ -60,6 +62,8 @@ class ReferenceFrame {
     po = oref_ + Cs_ * (p - o_);
     Ro = Cs_ * R;
   }
+  // Inverse of Unlevelled, position only.
+  V3 RawOf(V3 ref) const { return o_ + T(Cs_) * (ref - oref_); }
   // p_ref = C p_raw + t.
   void Rotation(M3 &C, V3 &t) const {
     C = C_;
@@ -81,7 +85,6 @@ class ReferenceFrame {
   Listener listener_;
   M3 C_, Cs_;
   M3 G_, GC_;
-  M3 turn_;  // Refit's, for the next layout fit
   bool grav_ = false;
   V3 o_, oref_;
   int ok_ = -1;

@@ -45,6 +45,17 @@ inline Quat ToQuat(const M3 &R) {
   double n = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
   return {q.w / n, q.x / n, q.y / n, q.z / n};
 }
+// Rotation vector (rad) of R, and back.
+inline V3 RotVec(const M3 &R) {
+  Quat q = ToQuat(R);
+  const double sg = q.w < 0 ? -1 : 1, n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
+  const double k = n > 1e-12 ? 2 * std::atan2(n, sg * q.w) / n * sg : 2;
+  return {q.x * k, q.y * k, q.z * k};
+}
+inline M3 FromRotVec(V3 v) {
+  const double a = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z), k = a > 1e-12 ? std::sin(a / 2) / a : 0.5;
+  return ToM3(Quat{std::cos(a / 2), v.x * k, v.y * k, v.z * k});
+}
 // Spherical interpolation from a (s = 0) to b (s = 1) on the shorter arc; linear above a dot product of 0.9999995.
 inline Quat Slerp(Quat a, Quat b, double s) {
   double d = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;

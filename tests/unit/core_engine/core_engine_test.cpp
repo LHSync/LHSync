@@ -1,6 +1,8 @@
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -466,6 +468,66 @@ TEST_CASE("engine rule: the frame follows a held room that its driver levels") {
     REQUIRE(e.GravityFrame(C, now, key));
     CHECK(RotDeg(C * turn) < 1e-4);
   }
+}
+
+TEST_CASE("engine rule: the frame follows the change all stations of a held room share") {
+  // Each station has its own noise at every step: 1 mm and 0.02 deg, times noise.
+  struct Case { const char *name; M3 turn; V3 about; int steps; double noise; bool hidden, own; };
+  const Case cases[] = {
+      {"levelled slowly about the floor", Tilt(1.0 / kDeg, 0.3 / kDeg), {0.5, 0, 0.3}, 500, 1, false, false},
+      {"levelled fast", Tilt(4.0 / kDeg, 0), {0.5, 0, 0.3}, 4, 1, false, false},
+      {"turned about the vertical", Ry(5.0 / kDeg), {0.5, 0, 0.3}, 100, 1, false, false},
+      {"still", M3(), {}, 600, 1, false, false},
+      {"a station placed again by 6 cm and 0.3 deg meanwhile", Tilt(1.0 / kDeg, 0), {-2, 2.4, -2}, 600, 0.3, false, true},
+      {"the first station out of sight half of the time", Tilt(1.0 / kDeg, 0), {-2, 2.4, -2}, 600, 0.3, true, false}};
+  const V3 more[] = {{2, 2.2, -2}, {-2.2, 2.5, 2}, {0, 2.6, 2.8}};
+  for (const Case &c : cases)
+    for (size_t count : {2, 3, 5}) {
+      CAPTURE(c.name);
+      CAPTURE(count);
+      std::mt19937 rng(1);
+      std::normal_distribution<double> N;
+      Sink sink;
+      Engine e(Engine::Config(), sink);
+      StationSnapshot s = TwoStations(true);
+      s.origin = StationOrigin::OpenHouse;
+      s.held = true;
+      while (s.stations.size() < count) {
+        StationPose p = s.stations[1];
+        p.serial = "LHB-0000000" + std::to_string(s.stations.size() + 1);
+        p.p = more[s.stations.size() - 2];
+        s.stations.push_back(p);
+      }
+      const StationSnapshot start = s;
+      e.SetStations(s);
+      e.Tick(1);
+      const V3 whole = RotVec(c.turn);
+      M3 turn;
+      for (int i = 1; i <= c.steps; i++) {
+        turn = FromRotVec(whole * (double(i) / c.steps));
+        const double own = c.own ? 1 - std::exp(-i / 120.0) : 0;
+        s.stations.clear();
+        for (size_t k = 0; k < count; k++) {
+          if (k == 0 && c.hidden && (i / 100) % 2) continue;
+          StationPose p = start.stations[k];
+          V3 off = V3{N(rng), N(rng), N(rng)} * (0.001 * c.noise);
+          M3 R = Tilt(N(rng) * 0.02 * c.noise / kDeg, N(rng) * 0.02 * c.noise / kDeg);
+          if (k + 1 == count) {
+            off = off + V3{0.05, 0.02, -0.03} * own;
+            R = Tilt(0.3 * own / kDeg, 0) * R;
+          }
+          p.p = turn * (p.p + off - c.about) + c.about;
+          p.R = turn * R * p.R;
+          s.stations.push_back(p);
+        }
+        e.SetStations(s);
+        e.Tick(1 + i);
+      }
+      M3 C, now;
+      std::string key;
+      REQUIRE(e.GravityFrame(C, now, key));
+      CHECK(RotDeg(C * turn) < 0.06);
+    }
 }
 
 TEST_CASE("engine rule: another room drops the stations and the gravity frame of the one before") {

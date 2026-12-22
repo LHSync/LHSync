@@ -483,6 +483,8 @@ void EngineCore::ResetRoom() {
     sfile_ = RoomFile();
     frame_.Reset();
     steady_.clear();
+    own_.clear();
+    turn_said_ = M3();
     std::remove(Join(cfg_.dir, "room.json").c_str());
     place_prior_.clear();
     place_sess_.clear();
@@ -676,34 +678,50 @@ void EngineCore::LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw,
   frame_.Update(raw);
 }
 
-// A held room: the lighthouse driver keeps the stations fixed; a station's place changes when the source places it
-// again.
-void EngineCore::RoomStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
-  if (!sfile_.loaded || frame_.ok() != 1) return;
-  int known = 0, moved = 0;
-  M3 turn;  // of the first station since the last step
-  double least = 0, off = 0;  // deg: the least turn of a station, the largest difference to the first one's
+// The part the changes share, per axis: their median. Of two middle values the smaller, 0 when their signs differ.
+static V3 Shared(const std::vector<V3> &v) {
+  V3 out;
+  for (int a = 0; a < 3; a++) {
+    std::vector<double> c;
+    for (const V3 &x : v) c.push_back(x[a]);
+    std::sort(c.begin(), c.end());
+    const double lo = c[(c.size() - 1) / 2], hi = c[c.size() / 2];
+    out[a] = lo * hi <= 0 ? 0 : std::fabs(lo) < std::fabs(hi) ? lo : hi;
+  }
+  return out;
+}
+
+// openhouse levels a held room for minutes, by thousandths of a degree per second. The frame follows the change all
+// stations share against their places (RoomFile::ref); the rest is a station's own. false: fewer than two stations.
+bool EngineCore::FollowRoom(const std::map<std::string, std::pair<V3, M3>> &raw) {
+  struct Known { V3 p, ref; };
+  std::vector<Known> at;
+  std::vector<V3> turns, shifts;
   for (auto &kv : raw) {
     auto r = sfile_.ref.find(kv.first);
     if (r == sfile_.ref.end()) continue;
     V3 p; M3 R;
     frame_.Unlevelled(kv.second.first, kv.second.second, p, R);
-    M3 D = R * T(r->second.second);
-    if (!known) turn = D;
-    least = known ? std::min(least, RotDeg(D)) : RotDeg(D);
-    off = std::max(off, RotDeg(D * T(turn)));
-    known++;
-    if (norm(p - r->second.first) > kRoomMoved) moved++;
+    at.push_back({p, r->second.first});
+    turns.push_back(RotVec(r->second.second * T(R)));
   }
-  // A room that turns about one of its stations leaves that station in its place.
-  bool turned = least > kRoomTurned && off <= kRoomTurnOff * least;
-  if (known >= 2 && (moved == known || turned) && frame_.layout()) {
-    // turn holds the frame's rotation twice: as a plain matrix its rounding error grows threefold with each refit.
-    frame_.Refit(turned ? ToM3(ToQuat(T(turn))) : M3());
-    frame_.Update(raw);
-    steady_.clear();  // the steady places start again in the moved map
-    emit_("room.map_moved", {FNum("miss_mm", frame_.miss() * 1000, 1)});
+  if (at.size() < 2 || !frame_.layout()) return false;
+  const M3 turn = FromRotVec(Shared(turns));
+  const V3 about = at[0].p;
+  for (const Known &k : at) shifts.push_back(k.ref - (about + turn * (k.p - about)));
+  frame_.Move(turn, about, Shared(shifts));
+  if (RotDeg(frame_.Turn() * T(turn_said_)) >= kRoomSayTurn) {
+    turn_said_ = frame_.Turn();
+    emit_("room.map_moved", {FNum("turn_deg", RotDeg(turn_said_), 2)});
   }
+  return true;
+}
+
+// A held room: the lighthouse driver keeps the stations fixed; a station's place changes when the source places it
+// again.
+void EngineCore::RoomStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
+  if (!sfile_.loaded || frame_.ok() != 1) return;
+  const bool told = FollowRoom(raw);
   int added = 0;
   for (auto &kv : raw) {
     V3 p; M3 R;
@@ -713,16 +731,26 @@ void EngineCore::RoomStep(const std::map<std::string, std::pair<V3, M3>> &raw, d
       added++;
       room_said_[kv.first] = p;
       emit_("room.map_station_added", {FStr("station", kv.first)});
-    } else {
-      if (norm(p - r->second.first) > 1e-4) room_dirty_ = true;
-      auto said = room_said_.emplace(kv.first, r->second.first).first;
-      double d = norm(p - said->second);
-      if (d >= kRoomSay) {
-        emit_("room.map_station_moved", {FStr("station", kv.first), FNum("moved_mm", d * 1000, 1)});
-        said->second = p;
-      }
+      sfile_.ref[kv.first] = {p, R};
+      continue;
     }
-    sfile_.ref[kv.first] = {p, R};
+    auto said = room_said_.emplace(kv.first, r->second.first).first;
+    double d = norm(p - said->second);
+    if (d >= kRoomSay) {
+      emit_("room.map_station_moved", {FStr("station", kv.first), FNum("moved_mm", d * 1000, 1)});
+      said->second = p;
+    }
+    if (!told) continue;
+    Own &o = own_[kv.first];
+    o.n = std::min(o.n + 1, kOwnSteps);
+    o.p += (p - r->second.first - o.p) * (1 / o.n);
+    o.turn += (RotVec(R * T(r->second.second)) - o.turn) * (1 / o.n);
+    const bool far = norm(p - r->second.first) >= kEpochMoved;
+    if (far || (o.n == kOwnSteps && (norm(o.p) > kOwnMoved || norm(o.turn) * kDeg > kOwnTurned))) {
+      r->second = {p, R};
+      o = Own();
+      room_dirty_ = true;
+    }
   }
   if (added || (room_dirty_ && now - room_saved_ >= kRoomSaveEvery)) {
     room_saved_ = now;
@@ -858,7 +886,8 @@ void EngineCore::SteadyStep(const std::map<std::string, std::pair<V3, M3>> &raw,
     it = raw.count(it->first) ? std::next(it) : steady_.erase(it);
   bool settled = settled_;
   for (auto &kv : placed_) {
-    const V3 p = kv.second.first;
+    V3 p; M3 R;
+    frame_.Unlevelled(kv.second.first, kv.second.second, p, R);
     auto it = steady_.find(kv.first);
     if (it == steady_.end()) {
       if (!settled) continue;
@@ -878,7 +907,7 @@ void EngineCore::SteadyStep(const std::map<std::string, std::pair<V3, M3>> &raw,
       s.n = std::min(s.n + 1, kSteadySteps);
       s.p += (p - s.p) * (1 / s.n);
     }
-    kv.second.first = s.p;
+    kv.second.first = frame_.RawOf(s.p);
   }
 }
 

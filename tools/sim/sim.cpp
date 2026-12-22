@@ -64,15 +64,6 @@ M3 Rodrigues(V3 v) {
   return r;
 }
 
-// Rotation vector (rad) of R.
-V3 RotVec(const M3 &R) {
-  double c = (R.m[0][0] + R.m[1][1] + R.m[2][2] - 1) / 2;
-  V3 s{R.m[2][1] - R.m[1][2], R.m[0][2] - R.m[2][0], R.m[1][0] - R.m[0][1]};
-  double sn = norm(s) / 2, th = std::atan2(sn, c);
-  if (sn < 1e-12) return s * 0.5;
-  return s * (th / (2 * sn));
-}
-
 int16_t Clamp16(double v) { return (int16_t)std::max(-32768.0, std::min(32767.0, std::round(v))); }
 
 V3 Unit(V3 v) {

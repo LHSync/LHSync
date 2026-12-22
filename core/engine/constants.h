@@ -61,6 +61,13 @@ constexpr int kSteadyHeld = 60;
 
 // Held room: a station moved kRoomSay since its last room.map_station_moved event is reported again.
 constexpr double kRoomSay = 0.02;  // m
+// Held room: a station has a new place when its own change, averaged over kOwnSteps steps, exceeds kOwnMoved or
+// kOwnTurned.
+constexpr double kOwnSteps = 20;
+constexpr double kOwnMoved = 0.003;  // m
+constexpr double kOwnTurned = 0.04;  // deg
+// A held room turned this far since its last room.map_moved event is reported again.
+constexpr double kRoomSayTurn = 0.2;  // deg
 
 // Two-station rooms: the second station's distance and height from the anchor, measured by the cameras every
 // kPlaceEvery.
