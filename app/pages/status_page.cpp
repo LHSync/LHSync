@@ -127,7 +127,8 @@ float BuildStatusPage(PageContext &c) {
         const float *col = kStationColumns;
         sc.Add<Label>(Scene::Content, c.measure, col[0], base, OrNone(st.serial), Type::Body, kText);
         sc.Add<Label>(Scene::Content, c.measure, col[1], base,
-                      StrFill("station.generation", {{"g", GenerationText(st.generation)}, {"c", Fmt("%d", st.channel)}}),
+                      st.channel ? StrFill("station.generation", {{"g", GenerationText(st.generation)}, {"c", Fmt("%d", st.channel)}})
+                                 : GenerationText(st.generation),
                       Type::Body, kTextSecondary);
         if (!Has(st.seen_s)) {
           sc.Add<Label>(Scene::Content, c.measure, col[2], base, Str("station.not_seen"), Type::Body, kTextTertiary);

@@ -14,7 +14,7 @@
 #include "core/util/files.h"
 #include "core/util/version.h"
 #include "hosts/monado/monado_host.h"
-#include "hosts/monado/openhouse_receivers.h"
+#include "hosts/monado/openhouse_telemetry.h"
 #include "hosts/monado/session.h"
 #include "platform/clock.h"
 #include "platform/driver_link.h"

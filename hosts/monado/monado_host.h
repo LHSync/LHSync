@@ -85,6 +85,7 @@ class MonadoHost : public Host {
   bool Start(HostPoseSink *sink, std::string *error) override;
   void Stop() override;
   bool Stations(StationSnapshot &out) override;
+  void Complete(StationSnapshot &s) override;
   void Apply(const Transform &x, bool hide_unplaced) override;
   std::vector<std::string> Warnings() override;
   HostStats Stats() override;

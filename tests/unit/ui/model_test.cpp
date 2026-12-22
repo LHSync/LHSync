@@ -101,7 +101,8 @@ TEST_CASE("status with unknown fields renders every tab") {
   app.ui.tab = 0;
   Render(rc, app, m);
   CHECK(rc.FindText("No level source: 2 base stations and no tracker accelerometer."));
-  CHECK(rc.FindText("1.0, channel 0"));
+  CHECK(rc.FindText("1.0"));
+  CHECK_FALSE(rc.FindText("1.0, channel 0"));
   CHECK(rc.FindText("Aligned for 1 h 1 min"));
   app.ui.tab = 1;
   Render(rc, app, m);

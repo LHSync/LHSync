@@ -508,6 +508,7 @@ struct Service::Impl : HostPoseSink, EventSink {
         }
       }
     }
+    host.Complete(snap);
     if (drv != driver) {
       driver = drv;
       Emit("stations.source", {FStr("driver", drv), FStr("origin", StationOriginName(snap.origin))});

@@ -15,7 +15,7 @@
 #include "core/util/strings.h"
 #include "hosts/monado/receivers_file.h"
 #include "hosts/monado/lighthousedb.h"
-#include "hosts/monado/openhouse_receivers.h"
+#include "hosts/monado/openhouse_telemetry.h"
 #include "hosts/monado/openxr_session.h"
 #include "hosts/monado/runtime_manifest.h"
 #include "platform/clock.h"
@@ -147,7 +147,7 @@ struct MonadoHost::Core {
   // Stations (callers' thread).
   std::mutex db_m;
   LighthouseDbFile db;
-  OpenhouseReceivers openhouse;
+  OpenhouseTelemetry openhouse;
 
   double Now() const { return opt.clock ? opt.clock() : platform::MonotonicSeconds(); }
 
@@ -411,7 +411,7 @@ struct MonadoHost::Core {
     // The driver's own first: they're of this session.
     std::map<std::string, std::string> receivers = ReadReceiversFile(opt.driver_receivers);
     if (!lh.empty())
-      for (auto &kv : openhouse.Get()) receivers.insert(kv);
+      for (auto &kv : openhouse.Get().receivers) receivers.insert(kv);
     for (const Dev &d : next)
       if (d.lighthouse && !d.hmd) hd.push_back(HostDevice{d.id, d.xr.serial, receivers[d.xr.serial]});
     std::sort(hd.begin(), hd.end(), [](const HostDevice &a, const HostDevice &b) { return a.id < b.id; });
@@ -767,6 +767,16 @@ bool MonadoHost::Stations(StationSnapshot &out) {
   out.origin = StationOrigin::Runtime;
   out.level = level;
   return true;
+}
+
+void MonadoHost::Complete(StationSnapshot &s) {
+  const OpenhouseState known = core_->openhouse.Get();
+  for (StationPose &p : s.stations) {
+    auto it = known.stations.find(p.serial);
+    if (it == known.stations.end()) continue;
+    if (p.channel == 0) p.channel = it->second.channel;
+    if (p.generation == Generation::Unknown) p.generation = it->second.generation;
+  }
 }
 
 void MonadoHost::Apply(const Transform &x, bool hide_unplaced) {

@@ -1,4 +1,4 @@
-#include "hosts/monado/openhouse_receivers.h"
+#include "hosts/monado/openhouse_telemetry.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -15,17 +15,27 @@
 namespace lhsync {
 namespace monado {
 
-bool ParseOpenhouseReceivers(const std::string &line, std::map<std::string, std::string> *out) {
+bool ParseOpenhouseState(const std::string &line, OpenhouseState *out) {
   JVal v;
   if (!JParse(line, v)) return false;
   const JVal *type = v.get("type"), *list = v.get("receivers");
   if (!type || type->t != JVal::Str || type->s != "state" || !list || list->t != JVal::Arr) return false;
-  out->clear();
+  *out = OpenhouseState();
   for (int linked = 1; linked >= 0; linked--)
     for (const JVal &r : list->a) {
       const JVal *serial = r.get("serial"), *device = r.get("connected"), *l = r.get("linked");
       if (!serial || serial->t != JVal::Str || !device || device->t != JVal::Str || device->s.empty()) continue;
-      if ((l && l->t == JVal::Bool && l->b) == (linked == 1)) out->emplace(device->s, serial->s);
+      if ((l && l->t == JVal::Bool && l->b) == (linked == 1)) out->receivers.emplace(device->s, serial->s);
+    }
+  if (const JVal *bases = v.get("bases"); bases && bases->t == JVal::Arr)
+    for (const JVal &b : bases->a) {
+      const JVal *serial = b.get("serial"), *lh2 = b.get("lh2"), *channel = b.get("channel");
+      if (!serial || serial->t != JVal::Str) continue;
+      OpenhouseState::Station s;
+      if (lh2 && lh2->t == JVal::Bool) s.generation = lh2->b ? Generation::V2 : Generation::V1;
+      if (channel && channel->t == JVal::Str) s.channel = atoi(channel->s.c_str());
+      if (s.generation != Generation::V2 || s.channel < 1 || s.channel > 16) s.channel = 0;
+      out->stations[serial->s] = s;
     }
   return true;
 }
@@ -43,7 +53,7 @@ std::string DefaultOpenhousePreinitDir() {
   return h && *h ? std::string(h) + "/.config/lh/preinit" : std::string();
 }
 
-OpenhouseReceivers::~OpenhouseReceivers() {
+OpenhouseTelemetry::~OpenhouseTelemetry() {
   {
     std::lock_guard<std::mutex> g(m_);
     stop_ = true;
@@ -52,17 +62,17 @@ OpenhouseReceivers::~OpenhouseReceivers() {
   if (thread_.joinable()) thread_.join();
 }
 
-std::map<std::string, std::string> OpenhouseReceivers::Get() {
+OpenhouseState OpenhouseTelemetry::Get() {
   std::lock_guard<std::mutex> g(m_);
   if (port_ > 0 && !stop_ && !thread_.joinable()) thread_ = std::thread([this] { Run(); });
   return last_;
 }
 
-void OpenhouseReceivers::Run() {
+void OpenhouseTelemetry::Run() {
   std::unique_lock<std::mutex> g(m_);
   while (!stop_) {
     g.unlock();
-    std::map<std::string, std::string> now;
+    OpenhouseState now;
     Ask(&now);  // (failed: empty)
     g.lock();
     last_ = std::move(now);
@@ -70,7 +80,7 @@ void OpenhouseReceivers::Run() {
   }
 }
 
-bool OpenhouseReceivers::Ask(std::map<std::string, std::string> *out) {
+bool OpenhouseTelemetry::Ask(OpenhouseState *out) {
   int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return false;
   sockaddr_in a{};
@@ -94,7 +104,7 @@ bool OpenhouseReceivers::Ask(std::map<std::string, std::string> *out) {
       buf.append(part, (size_t)n);
       size_t from = 0, nl;
       while (!ok && (nl = buf.find('\n', from)) != std::string::npos) {
-        ok = ParseOpenhouseReceivers(buf.substr(from, nl - from), out);
+        ok = ParseOpenhouseState(buf.substr(from, nl - from), out);
         from = nl + 1;
       }
       buf.erase(0, from);
