@@ -172,6 +172,7 @@ TEST_CASE("openhouse_room: visible, placed and the sigma limit") {
   REQUIRE(s.stations.size() == 2);
   CHECK(s.stations[0].serial == "LHB-00000001");
   CHECK(s.stations[1].serial == "LHB-00000005");
+  CHECK(s.placing == 2);  // 2: sigma over the limit, 4: not placed; 3 is not seen
 }
 
 TEST_CASE("openhouse_room: epoch rises over 1 cm or 0.3 deg") {

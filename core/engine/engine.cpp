@@ -256,6 +256,7 @@ EngineStatus Engine::GetStatus(double now) {
   s.origin = snap.origin;
   s.settled = snap.settled;
   s.stations_listed = (int)snap.stations.size();
+  s.stations_placing = snap.placing;
   V3 head;
   bool has_head = impl_->core->poses().Latest(head);
   Transform xf;
@@ -325,7 +326,7 @@ EngineStatus Engine::GetStatus(double now) {
 
   if (s.paused) s.state = EngineState::Paused;
   else if (s.frame_age_s < 0 || s.frame_age_s > kCameraTimeout) s.state = EngineState::NoCameras;
-  else if (s.stations_listed < 2) s.state = EngineState::NoStations;
+  else if (s.stations_listed + s.stations_placing < 2) s.state = EngineState::NoStations;
   else if (!s.settled) s.state = EngineState::Settling;
   else if (s.locked) s.state = EngineState::Aligned;
   else s.state = EngineState::Acquiring;

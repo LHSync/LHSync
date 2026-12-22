@@ -56,7 +56,7 @@ struct StatusModel {
 
   std::string lighthouse_driver;
   bool settled = false;
-  int tracked_devices = -1, worn_near_head = -1;
+  int stations_listed = -1, tracked_devices = -1, worn_near_head = -1;
 
   std::vector<StationInfo> stations;
 

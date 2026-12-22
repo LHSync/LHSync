@@ -93,7 +93,8 @@ std::string SampleStatusJson(const std::string &state_in, const std::string &mod
         .Key("text").Str("The camera service refused the capture: device busy.").EndObject();
   w.EndObject();
   w.Key("lighthouse").BeginObject().Key("driver").Str(state == "settling" ? "openhouse" : "steamvr")
-      .Key("settled").Bool(state != "settling").Key("tracked_devices").Int(off ? 0 : 3)
+      .Key("settled").Bool(state != "settling").Key("stations_listed").Int(off ? 0 : state == "no_stations" ? 1 : 2)
+      .Key("tracked_devices").Int(off ? 0 : 3)
       .Key("worn_near_head").Int(off ? 0 : 2).EndObject();
   w.Key("stations").BeginArray();
   if (!off) {

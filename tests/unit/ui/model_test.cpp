@@ -31,7 +31,7 @@ TEST_CASE("strings: an entry for every state value and warning code") {
   CHECK(std::string(Str("warning.part_old.button")) == "Update");
   CHECK(std::string(Str("warning.update_available.button")) == "Open download page");
   CHECK(std::string(Str("state.no_stations.line")) ==
-        "Switch on a lighthouse tracker or controller. {host} lists {n} base stations; 2 are needed.");
+        "Switch on the base stations and a controller or tracker. {source} lists {n}; 2 are needed.");
 
   std::set<std::string> codes;
   for (auto &e : kStrings) CHECK_MESSAGE(codes.insert(e.code).second, e.code);
@@ -45,9 +45,13 @@ TEST_CASE("state view: titles and lines with their values") {
   CHECK(v.title == "Aligned");
   CHECK(v.line == "Median error 0.14°");
   CHECK(v.icon == lhsync::ui::StateIcon::Success);
+  // The page still shows two stations; the source lists one now.
   m.status.state = "no_stations";
+  m.status.lighthouse_driver = "openhouse";
+  m.status.stations_listed = 1;
+  REQUIRE(m.status.stations.size() == 2);
   CHECK(StateOf(m).line ==
-        "Switch on a lighthouse tracker or controller. SteamVR lists 2 base stations; 2 are needed.");
+        "Switch on the base stations and a controller or tracker. OpenHouse lists 1; 2 are needed.");
   CHECK(StateOf(m).icon == lhsync::ui::StateIcon::Caution);
   m.status.state = "acquiring";
   m.status.head = "frozen";
@@ -135,7 +139,7 @@ TEST_CASE("protocol lines: hello, events, Monado rows") {
   CHECK(m.host == "monado");
   CHECK(m.events.size() == 2);
   CHECK(m.status.state == "no_stations");
-  CHECK(StateOf(m).line.find("Monado lists 1 base stations") != std::string::npos);
+  CHECK(StateOf(m).line.find("Monado lists 1; 2 are needed.") != std::string::npos);
   PageApp app;
   app.ui.tab = kTabSettings;
   RecordingCanvas rc = Rec();

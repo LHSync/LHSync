@@ -36,7 +36,7 @@ StateView StateOf(const PageModel &m) {
                     {"text", OrNone(s.error_text)},
                     {"host", host},
                     {"source", SourceName(s.lighthouse_driver)},
-                    {"n", code == "no_stations" ? Fmt("%d", (int)s.stations.size())
+                    {"n", code == "no_stations" ? Fmt("%d", std::max(0, s.stations_listed))
                           : code == "acquiring_frozen" ? Num(s.head_s, 0)
                                                        : spots},
                     {"x", Num(s.median_deg, 2)}});

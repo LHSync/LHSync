@@ -109,6 +109,16 @@ TEST_CASE("engine: state order") {
   CHECK(s.stations_listed == 2);
   CHECK(!s.settled);
 
+  // One station placed, the other seen but not placed yet; then the other gone.
+  StationSnapshot one = TwoStations(false);
+  one.stations.pop_back();
+  one.placing = 1;
+  e.SetStations(one);
+  CHECK(e.GetStatus(10.5).state == EngineState::Settling);
+  one.placing = 0;
+  e.SetStations(one);
+  CHECK(e.GetStatus(10.5).state == EngineState::NoStations);
+
   e.SetStations(TwoStations(true));
   e.Tick(10.5);
   s = e.GetStatus(10.5);

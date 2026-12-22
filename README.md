@@ -79,7 +79,8 @@ Both base station drivers work:
 |---|---|
 | **Looking for the headset** | Wake the headset; put PC and headset on one network. |
 | **No camera frames** | Put the headset on. |
-| **No base stations** | Switch on a lighthouse tracker or controller. |
+| **No base stations** | Switch on the base stations and a controller or tracker. |
+| **Base stations settling** | Move a controller around the room. |
 | **Finding the base stations** | Look at each base station and move around. |
 | **Aligned** | Nothing. |
 

@@ -96,7 +96,11 @@ void RoomTracker::Update(double now, const openhouse_room &room, StationSnapshot
   int count = room.count < 0 ? 0 : room.count > OPENHOUSE_ROOM_MAX_BASES ? OPENHOUSE_ROOM_MAX_BASES : room.count;
   for (int i = 0; i < count; i++) {
     const openhouse_room_base &b = room.bases[i];
-    if (!b.visible || !b.placed || !(b.sigma <= kRoomMaxSigmaM)) continue;
+    if (!b.visible) continue;
+    if (!b.placed || !(b.sigma <= kRoomMaxSigmaM)) {
+      out.placing++;
+      continue;
+    }
     if (!Finite(b.p, 3) || !Finite(b.q, 4)) continue;
     Quat q{b.q[0], b.q[1], b.q[2], b.q[3]};
     double qn = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);

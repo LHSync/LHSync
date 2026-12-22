@@ -49,7 +49,8 @@ struct EngineStatus {
   // Lighthouse.
   StationOrigin origin = StationOrigin::Runtime;
   bool settled = true;
-  int stations_listed = 0;  // stations in the snapshot
+  int stations_listed = 0;   // stations in the snapshot
+  int stations_placing = 0;  // StationSnapshot::placing
   int tracked_devices = 0;  // lighthouse controllers and trackers with a pose in the last 2 s
   int worn_near_head = 0;   // of them, within 1 m of the head
   std::vector<StationStatus> stations;

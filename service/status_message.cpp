@@ -66,6 +66,7 @@ std::string StatusJson(const StatusInput &in, bool for_file) {
 
   w.Key("lighthouse").BeginObject();
   w.Key("driver").Str(in.lighthouse_driver).Key("settled").Bool(e.settled);
+  w.Key("stations_listed").Int(e.stations_listed);
   w.Key("tracked_devices").Int(e.tracked_devices).Key("worn_near_head").Int(e.worn_near_head);
   w.EndObject();
 

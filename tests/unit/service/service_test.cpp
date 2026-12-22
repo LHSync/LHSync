@@ -591,6 +591,53 @@ TEST_CASE("service: station source order; channel and generation from the host's
   CheckNoPrivateText(dir);
 }
 
+TEST_CASE("service: a station OpenHouse is still placing counts as settling, a missing one as no stations") {
+  std::string dir = TempDir("placing"), ep = Endpoint("placing");
+  FakeHeadset hs;
+  int udp = StartHeadset(hs, kHeadsetSerial, QuestPayload());
+  FakeHost host(Streamed());
+  ServiceOptions o = Options(dir, ep, udp);
+  o.openhouse_room = true;
+  o.openhouse_mapping = "lhsync-test-room-" + ep;
+  Service svc(host, o);
+  std::string err;
+  REQUIRE(svc.Start(&err));
+  Client c;
+  REQUIRE(c.Connect(ep));
+  fake_room::RoomWriter room;
+  REQUIRE_MESSAGE(room.Create(o.openhouse_mapping, &err), err);
+  fake_room::ScriptStep step;
+  step.room = "room-a";
+  step.settled = 1;
+  step.stations.resize(2);
+  step.stations[0].serial = "LHB-00000001";
+  step.stations[1].serial = "LHB-00000002";
+  step.stations[1].p[0] = 4;
+  std::atomic<double> sigma{0.08};  // m, of the second station; < 0: not seen
+  std::atomic<bool> beat{true};
+  std::thread beater([&] {
+    while (beat) {
+      step.stations[1].sigma = std::max(0.0, sigma.load());
+      step.stations[1].visible = sigma >= 0;
+      room.Write(fake_room::RoomOf(step, platform::MonotonicSeconds(), (int64_t)platform::CurrentPid()));
+      platform::SleepMs(50);
+    }
+  });
+  {
+    FrameFeed feed(hs);
+    CHECK(c.WaitState("settling", 10));
+    CHECK(c.status.get("lighthouse")->get("stations_listed")->n == 1);
+    sigma = -1;
+    CHECK(c.WaitState("no_stations", 5));
+    sigma = 0.002;
+    CHECK(c.WaitState("acquiring", 10));
+    CHECK(c.status.get("lighthouse")->get("stations_listed")->n == 2);
+  }
+  beat = false;
+  beater.join();
+  svc.Stop();
+}
+
 TEST_CASE("service: update_headset asks a part that updates itself; its update lines reach the status") {
   std::string dir = TempDir("update"), ep = Endpoint("update");
   FakeHeadset hs;

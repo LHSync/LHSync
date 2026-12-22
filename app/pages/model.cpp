@@ -97,6 +97,7 @@ StatusModel ParseStatus(const JVal &msg) {
   const JVal *lh = Obj(msg, "lighthouse");
   s.lighthouse_driver = S(lh, "driver");
   s.settled = B(lh, "settled", false);
+  s.stations_listed = I(lh, "stations_listed", -1);
   s.tracked_devices = I(lh, "tracked_devices", -1);
   s.worn_near_head = I(lh, "worn_near_head", -1);
 
