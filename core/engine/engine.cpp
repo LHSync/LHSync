@@ -479,7 +479,7 @@ void EngineCore::Realign() {
 void EngineCore::ResetRoom() {
   Realign();
   {
-    for (auto &kv : sfile_.place) solver_.DropFix(kv.first);
+    solver_.DropStations();
     sfile_ = RoomFile();
     frame_.Reset();
     steady_.clear();
@@ -493,6 +493,16 @@ void EngineCore::ResetRoom() {
     place_saved_ = -1e18;
   }
   emit_("engine.reset_room", {});
+}
+
+// The source has another room: its lighthouse space has nothing to do with the one before. Beside the room, drops what
+// was measured in that space: the alignment Realign refuses, the lighthouse devices' places and the gravity level.
+void EngineCore::LeaveRoom() {
+  ResetRoom();
+  solver_.DropRefusal();
+  frame_resets_++;
+  std::lock_guard<std::mutex> g(body_m_);
+  body_.clear();
 }
 
 void EngineCore::DigestFrame() {
@@ -671,16 +681,24 @@ void EngineCore::LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw,
 void EngineCore::RoomStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
   if (!sfile_.loaded || frame_.ok() != 1) return;
   int known = 0, moved = 0;
+  M3 turn;  // of the first station since the last step
+  double least = 0, off = 0;  // deg: the least turn of a station, the largest difference to the first one's
   for (auto &kv : raw) {
     auto r = sfile_.ref.find(kv.first);
     if (r == sfile_.ref.end()) continue;
     V3 p; M3 R;
     frame_.Unlevelled(kv.second.first, kv.second.second, p, R);
+    M3 D = R * T(r->second.second);
+    if (!known) turn = D;
+    least = known ? std::min(least, RotDeg(D)) : RotDeg(D);
+    off = std::max(off, RotDeg(D * T(turn)));
     known++;
     if (norm(p - r->second.first) > kRoomMoved) moved++;
   }
-  if (known >= 2 && moved == known && frame_.layout()) {
-    frame_.Refit();
+  // A room that turns about one of its stations leaves that station in its place.
+  bool turned = least > kRoomTurned && off <= kRoomTurnOff * least;
+  if (known >= 2 && (moved == known || turned) && frame_.layout()) {
+    frame_.Refit(turned ? T(turn) : M3());
     frame_.Update(raw);
     steady_.clear();  // the steady places start again in the moved map
     emit_("room.map_moved", {FNum("miss_mm", frame_.miss() * 1000, 1)});
@@ -976,7 +994,7 @@ Transform EngineCore::TickStep(double now) {
     have_epoch_ = true;
     if (sfile_.loaded && !sfile_.room.empty() && !room_id_.empty() && sfile_.room != room_id_) {
       emit_("room.changed", {FStr("room", room_id_), FStr("room_file", sfile_.room)});
-      ResetRoom();
+      LeaveRoom();
     }
     for (auto &kv : chans) solver_.SetChannel(kv.first, kv.second);
     if (!sfile_.loaded && !raw.empty()) {  // first run: the reference frame is pinned to the station nearest the origin

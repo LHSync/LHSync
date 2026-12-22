@@ -42,7 +42,12 @@ class ReferenceFrame {
     room_ = on;
   }
   bool room() const { return room_; }
-  void Refit() { refit_ = true; }
+  // The next Update fits a held room again. turn: the frame's turn as the stations' orientations give it. The places of
+  // two stations, or of stations in a line, give the turn about +y only.
+  void Refit(const M3 &turn = M3()) {
+    refit_ = true;
+    turn_ = turn;
+  }
   const std::string &left() const { return left_; }  // station the layout fit leaves out, "" for none
   double miss() const { return miss_; }              // m, largest miss of the stations the layout fit keeps
   // Raw pose to reference frame, levelled and tilted by gravity.
@@ -76,6 +81,7 @@ class ReferenceFrame {
   Listener listener_;
   M3 C_, Cs_;
   M3 G_, GC_;
+  M3 turn_;  // Refit's, for the next layout fit
   bool grav_ = false;
   V3 o_, oref_;
   int ok_ = -1;
