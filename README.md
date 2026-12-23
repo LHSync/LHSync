@@ -4,6 +4,8 @@ LHSync moves lighthouse-tracked trackers and controllers into the tracking space
 program on the headset (the headset part) reports the light spots its tracking cameras see; the SteamVR driver on the
 PC finds the base stations among them and aligns lighthouse space to the headset.
 
+![LHSync's Status tab: aligned, two base stations seen](docs/app.png)
+
 ## Install
 
 ### Windows
