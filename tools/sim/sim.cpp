@@ -481,7 +481,10 @@ struct Simulator::Impl {
       }
       if (!RotorSees(k, te)) continue;
       int n = (int)std::max(1.0, std::round(z.dot_sr_m / (d * sr)));
-      spots.push_back(MakeSpot(px + r_pixel.Normal(z.pixel_sd_px), py + r_pixel.Normal(z.pixel_sd_px), n, z.dot_peak));
+      // Two statements: compilers differ in the order they evaluate a call's arguments. The baseline has y drawn first.
+      double ey = r_pixel.Normal(z.pixel_sd_px);
+      double ex = r_pixel.Normal(z.pixel_sd_px);
+      spots.push_back(MakeSpot(px + ex, py + ey, n, z.dot_peak));
     }
     for (const LampSpec &l : sc.lamps) {
       double px, py, d;
