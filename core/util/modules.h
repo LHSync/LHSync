@@ -23,13 +23,12 @@ struct Module {
   std::string dir;       // folder of install.file; built-in: set by the app (the install's headset-parts folder)
   std::vector<ModuleModel> models;
   std::string note;      // "note": one line the Modules tab shows under the module's name; empty when absent
-  std::string method;                 // install.method: adb_root_module, ssh_script, external
+  std::string method;                 // install.method: adb_root_module, ssh_script
   std::string file;                   // install.file
   std::string module_id;              // install.module_id (adb_root_module): the root module's id on the headset
   std::vector<std::string> replaces;  // install.replaces (adb_root_module): root module ids this one replaces
   std::string script;                 // install.script (ssh_script): path inside the unpacked file
   std::string relay_key;              // install.relay_key (ssh_script): the script's option for a relay key file
-  std::string project;                // install.project (external)
 
   // name; without one the model names joined by ", "; without models the id.
   std::string Title() const;

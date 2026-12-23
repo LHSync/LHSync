@@ -77,7 +77,7 @@ TEST_CASE("modules: fields of a manifest") {
   Module n = Parsed(With("\"name\": \"Example\", ", ""));
   CHECK(n.Title() == "Example One, Example Two");
   CHECK(Parsed(R"({"id": "bare"})").Title() == "bare");
-  CHECK_FALSE(Parsed(R"({"id": "x", "install": {"method": "external", "project": "p"}})").Installable());
+  CHECK_FALSE(Parsed(R"({"id": "x"})").Installable());
 
   Module bad;
   std::string error;

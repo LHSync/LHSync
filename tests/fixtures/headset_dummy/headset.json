@@ -1,3 +1,2 @@
 { "id": "dummy",
-  "models": [ { "name": "Dummy Headset", "codenames": ["dummycode"], "hmd_names": ["dummyheadset"] } ],
-  "install": { "method": "external", "project": "lhsync-dummy-headset" } }
+  "models": [ { "name": "Dummy Headset", "codenames": ["dummycode"], "hmd_names": ["dummyheadset"] } ] }

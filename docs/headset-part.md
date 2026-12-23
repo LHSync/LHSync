@@ -42,7 +42,7 @@ The PC side needs no code when the headset part sends its calibration as `lhsync
 | `models[].name` | model name, as the hello reports it |
 | `models[].codenames` | prefixes of the headset's `ro.product.device` |
 | `models[].hmd_names` | optional: texts in SteamVR's headset strings that name the model |
-| `install.method` | `adb_root_module` (a Magisk module installed over adb) or `ssh_script`; built in also `external`: another project (`install.project`) installs the part, and the Modules tab has no row for it |
+| `install.method` | `adb_root_module` (a Magisk module installed over adb) or `ssh_script`; a built-in module without `install` has no row on the Modules tab |
 | `install.file` | the headset part's file in the folder |
 | `install.module_id` | `adb_root_module`: the Magisk module's id; every model needs a codename |
 | `install.replaces` | optional, `adb_root_module`: ids of Magisk modules this one replaces |

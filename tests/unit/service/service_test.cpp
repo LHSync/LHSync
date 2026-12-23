@@ -388,7 +388,7 @@ TEST_CASE("service: a module of the data folder's modules folder: its version, i
 }
 
 TEST_CASE("service: a headset part LHSync does not install is never old") {
-  std::string dir = TempDir("external"), ep = Endpoint("external");
+  std::string dir = TempDir("other_part"), ep = Endpoint("other_part");
   FakeHeadset hs;
   FakeHeadsetConfig cfg;
   cfg.serial = kHeadsetSerial;

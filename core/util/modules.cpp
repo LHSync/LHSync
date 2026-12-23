@@ -126,7 +126,6 @@ bool ParseModule(const std::string &json, Module &out, std::string *error) {
     m.module_id = Str(inst->get("module_id"));
     m.script = Str(inst->get("script"));
     m.relay_key = Str(inst->get("relay_key"));
-    m.project = Str(inst->get("project"));
     Strings(inst->get("replaces"), m.replaces);
   }
   out = m;
