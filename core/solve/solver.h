@@ -120,7 +120,7 @@ class Solver {
   struct Seen { V3 q; M3 C; int n = 0, cells = 0; double t0 = 0; };
   bool Triangulate(std::map<std::string, Seen> &out);
   // The camera level: a refit with the stations tilted about pivot (reference frame).
-  bool Level(V3 pivot, LevelR &out);
+  bool Level(V3 pivot, LevelR &out, bool confirm_pico = false);
   bool LevelAxis(V3 pivot, V3 axis, AxisR &out);  // two stations: the tilt about the axis across them
   void Relevel(const X4 &x);  // the alignment for the stations after a level step
 
@@ -129,6 +129,7 @@ class Solver {
   static void Nearest(const std::vector<V3> &P, const std::vector<V3> &Zq, V3 o, V3 d, int &k, double &a);
 
  private:
+  bool LevelFrom(V3 pivot, LevelR &out, bool confirm_pico, const X4 &seed);
   struct FitR { bool ok = false; X4 x{}; int n = 0; bool cond = false; M3 tilt; double theta = 0; };
 
   mutable std::mutex m_;

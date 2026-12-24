@@ -77,8 +77,8 @@ struct Rig {
   Devices devices{props};
   SteamVrHost host{devices, runtime, &events};
 
-  Rig() {
-    props.Add(0, "streamer", vr::TrackedDeviceClass_HMD, "HMD-00000001", "Headset");
+  Rig(bool pico = false) {
+    props.Add(0, "streamer", vr::TrackedDeviceClass_HMD, pico ? "PICO_HMD" : "HMD-00000001", pico ? "PICO 4 Pico" : "Headset");
     props.Add(1, "lighthouse", vr::TrackedDeviceClass_TrackingReference, "LHB-00000001", "Valve SR Imp", "5");
     props.Add(2, "lighthouse", vr::TrackedDeviceClass_GenericTracker, "LHR-00000001", "Tracker");
     props.Add(3, "lighthouse", vr::TrackedDeviceClass_TrackingReference, "LHB-00000002", "HTC V2-XD/XE", "1");
@@ -368,5 +368,137 @@ TEST_CASE("steamvr host: warnings, stats, start and stop") {
     std::string error;
     CHECK_FALSE(r.host.Start(&r.sink, &error));
     CHECK_FALSE(error.empty());
+  }
+}
+
+TEST_CASE("PICO 4: cap tracker motion prediction and leave stationary output unchanged") {
+  Rig r(true);
+  r.Start();
+  Transform x;
+  x.active = true;
+  r.host.Apply(x, false);
+  for (double speed : {0.0, 1.0, 5.0}) {
+    auto p = MakePose();
+    p.vecVelocity[0] = speed;
+    double initial = p.vecPosition[0];
+    REQUIRE(r.host.OnPose(2, p));
+    CHECK(p.vecPosition[0] == doctest::Approx(initial + std::min(0.08, 0.03 * speed)));
+    auto station = MakePose();
+    station.vecVelocity[0] = speed;
+    REQUIRE(r.host.OnPose(1, station));
+    CHECK(station.vecPosition[0] == initial);
+  }
+}
+
+TEST_CASE("PICO height profile follows transformed height and leaves stations alone") {
+  Rig r(true);
+  r.host.SetPicoHeightProfile(true);
+  r.Start();
+  Transform x;
+  x.active = true;
+  x.t.y = 1.0;
+  r.host.Apply(x, false);
+  for (auto sample : {std::pair<double,double>{0.2,0.014}, {0.79,0.0095}, {1.0,0.005}, {1.8,0.009}}) {
+    auto p = MakePose();
+    p.vecPosition[1] = sample.first - 1.0;
+    REQUIRE(r.host.OnPose(2, p));
+    CHECK(p.vecWorldFromDriverTranslation[1] == doctest::Approx(1.0 + sample.second));
+    auto station = MakePose();
+    REQUIRE(r.host.OnPose(1, station));
+    CHECK(station.vecWorldFromDriverTranslation[1] == doctest::Approx(1.0));
+  }
+}
+
+TEST_CASE("PICO room profile replaces height fallback only for matching raw stations") {
+  Rig r(true);
+  r.props.Add(5, "lighthouse", vr::TrackedDeviceClass_TrackingReference, "LHB-00000003", "Base");
+  r.devices.Scan();
+  r.host.SetPicoHeightProfile(true);
+  r.host.LoadRoomProfile("0 0 0  0.01 0 0  0 0 0  0 0 0  0 0 0  0 0 0  1 0 0  2 0 0");
+  r.Start();
+  int location = 0;
+  for (int id : {1, 3, 5}) {
+    auto base = MakePose();
+    base.vecPosition[0] = location++;
+    r.host.OnPose(id, base);
+  }
+  Transform x;
+  x.active = true;
+  r.host.Apply(x, false);
+  for (double pos : {1.0, 5.0}) {
+    auto tracker = MakePose();
+    tracker.vecPosition[0] = pos;
+    REQUIRE(r.host.OnPose(2, tracker));
+    CHECK(tracker.vecWorldFromDriverTranslation[0] == doctest::Approx(std::min(0.035, pos * .01)));
+    CHECK(tracker.vecWorldFromDriverTranslation[1] == 0);
+  }
+  auto moved = MakePose();
+  moved.vecPosition[0] = 2.067;
+  r.host.OnPose(5, moved);
+  r.host.Apply(x, false);
+  auto retained = MakePose();
+  retained.vecPosition[0] = 1;
+  REQUIRE(r.host.OnPose(2, retained));
+  CHECK(retained.vecWorldFromDriverTranslation[0] == doctest::Approx(.01));
+  moved = MakePose();
+  moved.vecPosition[0] = 2.2;
+  r.host.OnPose(5, moved);
+  r.host.Apply(x, false);
+  auto tracker = MakePose();
+  REQUIRE(r.host.OnPose(2, tracker));
+  CHECK(tracker.vecWorldFromDriverTranslation[1] == doctest::Approx(.014));
+}
+
+TEST_CASE("PICO lower tracker trim fades out above knee height") {
+  Rig r(true);
+  r.props.Add(5, "lighthouse", vr::TrackedDeviceClass_TrackingReference, "LHB-00000003", "Base");
+  r.devices.Scan();
+  r.host.SetPicoHeightProfile(true);
+  r.host.LoadRoomProfile("0 0 0  0.01 0 0  0 0 0  0 0 0  0 0 0  0 0 0  1 0 0  2 0 0 LHR-00000001 0 0.025 0");
+  r.Start();
+  int location = 0;
+  for (int id : {1, 3, 5}) {
+    auto base = MakePose();
+    base.vecPosition[0] = location++;
+    r.host.OnPose(id, base);
+  }
+  Transform x;
+  x.active = true;
+  r.host.Apply(x, false);
+  for (double height : {0.1, 0.6, 0.875, 1.2}) {
+    auto tracker = MakePose();
+    tracker.vecPosition[1] = height;
+    REQUIRE(r.host.OnPose(2, tracker));
+    double expected = height < 0.7 ? 0.025 : height > 1.05 ? 0.0 : 0.0125;
+    CHECK(tracker.vecWorldFromDriverTranslation[1] == doctest::Approx(expected));
+  }
+}
+TEST_CASE("PICO saved profiles require matching station and tracker serials") {
+  Rig r(true);
+  r.props.Add(5, "lighthouse", vr::TrackedDeviceClass_TrackingReference, "LHB-00000003", "Base");
+  r.props.Add(6, "lighthouse", vr::TrackedDeviceClass_GenericTracker, "LHR-00000002", "Tracker");
+  r.devices.Scan();
+
+  std::string body = "0 0 0  0.01 0 0  0 0 0  0 0 0  0 0 0  0 0 0  1 0 0  2 0 0";
+  std::string keys = "LHB-00000001 LHB-00000002 LHB-00000003 ";
+  r.host.AddRoom(keys + "LHR-00000001 LHR-00000002 " + body, 1);
+  body.replace(6, 4, "0.02");
+  r.host.AddRoom(keys + "LHR-00000001 LHR-00000009 " + body, 2);
+  r.host.AddRoom("LHB-00000009 LHB-00000002 LHB-00000003 LHR-00000001 LHR-00000002 " + body, 3);
+  r.Start();
+  int location = 0;
+  for (int id : {1, 3, 5}) {
+    auto base = MakePose();
+    base.vecPosition[0] = location++;
+    r.host.OnPose(id, base);
+  }
+  Transform x;
+  x.active = true;
+  r.host.Apply(x, false);
+  for (double pos : {1.0, 5.0}) {
+    auto tracker = MakePose();
+    tracker.vecPosition[0] = pos;
+    REQUIRE(r.host.OnPose(2, tracker));
+    CHECK(tracker.vecWorldFromDriverTranslation[0] == doctest::Approx(std::min(0.035, pos * .01)));
   }
 }

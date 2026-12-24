@@ -9,6 +9,8 @@
 #include <string>
 #endif
 
+#include <sstream>
+#include "core/util/files.h"
 #include <algorithm>
 #include <cmath>
 
@@ -200,7 +202,84 @@ void SteamVrHost::Stop() {
 
 bool SteamVrHost::Stations(StationSnapshot &out) { return stations_.Snapshot(devices_, out); }
 
+// Loaded before Start. Coordinates and displacement are in raw Lighthouse metres.
+void SteamVrHost::LoadRoomProfile(const std::string &text) {
+  current_ = nullptr;
+  rooms_.clear();
+  AddRoom(text, 0);
+}
+
+void SteamVrHost::AddRoom(const std::string &text, int slot) {
+  RoomProfile profile_{};
+  profile_.slot = slot;
+  std::istringstream input(text);
+  if (slot) {
+    for (auto &id : profile_.ids) if (!(input >> id) || id.rfind("LHB-", 0)) return;
+    for (auto &id : profile_.hands) if (!(input >> id) || id.rfind("LHR-", 0)) return;
+    if (profile_.hands[0] == profile_.hands[1]) return;
+  }
+  auto read = [&](V3 &p, double limit) {
+    return (input >> p.x >> p.y >> p.z) && norm(p) <= limit;
+  };
+  if (!read(profile_.center, 15)) return;
+  for (auto &row : profile_.slope) if (!read(row, 0.05)) return;
+  if (!read(profile_.shift, 0.05)) return;
+  for (auto &base : profile_.bases) if (!read(base, 15)) return;
+  for (int i = 0; i < 3; ++i)
+    if (norm(profile_.bases[i] - profile_.bases[(i + 1) % 3]) < 0.2) return;
+  // Optional per-device residuals, in the same frame and units as the profile.
+  std::string serial;
+  while (input >> serial) {
+    V3 delta;
+    if (serial.rfind("LHR-", 0) != 0 || !read(delta, 0.04) || profile_.lower.size() >= 16) return;
+    profile_.lower.push_back({serial, delta});
+  }
+  rooms_.push_back(std::move(profile_));
+}
+
 void SteamVrHost::Apply(const Transform &x, bool hide_unplaced) {
+  const auto *old = current_.load();
+  const RoomProfile *best = nullptr;
+  StationSnapshot snapshot;
+  const double now = runtime_.Now();
+  const bool check = !probe_.empty() && now >= next_probe_;
+  if (check) next_probe_ = now + 0.5;
+  const bool probe = check && FileExists(probe_ + ".request");
+  if (x.active && (!rooms_.empty() || probe) && stations_.Snapshot(devices_, snapshot)) {
+    for (const auto &room : rooms_) {
+      if (room.slot) {
+        int found = 0;
+        for (const auto &id : room.hands)
+          for (uint32_t i = 0; i < Devices::kMax; ++i)
+            if (devices_.kind(i) == DeviceKind::Tracked && devices_.info(i).serial == id) { ++found; break; }
+        if (found != 2) continue;
+      }
+      int stable = 0;
+      double worst = 0;
+      for (int i = 0; i < 3; ++i) {
+        double nearest = 1;
+        for (const auto &station : snapshot.stations)
+          if (!room.slot || station.serial == room.ids[i])
+            nearest = std::min(nearest, norm(station.p - room.bases[i]));
+        if (nearest <= 0.025) ++stable;
+        worst = std::max(worst, nearest);
+      }
+      if (worst < (old == &room ? 0.060 : 0.040) ||
+          (snapshot.stations.size() == 3 && stable == 2 && worst <= 0.10)) best = &room;
+    }
+  }
+  if (current_.exchange(best) != best)
+    Emit("pico.room_profile", {FBool("active", best != nullptr)});
+  if (probe) {
+    std::ostringstream out;
+    out.precision(12);
+    out << x.active << ' ' << (best ? best->slot : -1) << ' ' << pico_height_profile_ << '\n';
+    auto row = [&](V3 a) { out << a.x << ' ' << a.y << ' ' << a.z << '\n'; };
+    row(x.t);
+    for (V3 axis : {V3{1,0,0},V3{0,1,0},V3{0,0,1}}) row(Rotate(x.q, axis));
+    for (const auto &st : snapshot.stations) { out << st.serial << ' '; row(st.p); }
+    WriteFileAtomic(probe_ + ".state", out.str());
+  }
   slot_.Write(x, hide_unplaced);
   if (x.active) first_unplaced_.store(-1, std::memory_order_relaxed);
 }
@@ -385,6 +464,55 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
   // 4. Transform or hide
   TransformSlot::Value v = slot_.Read();
   if (v.x.active) {
+    // PICO Connect predicts its controllers ahead of Lighthouse. Keep the
+    // original measurements for the solver and advance only tracker output.
+    if (kind == DeviceKind::Tracked && pose.poseIsValid && pose.deviceIsConnected &&
+        pose.result == vr::TrackingResult_Running_OK &&
+        devices_.info(device).device_class == vr::TrackedDeviceClass_GenericTracker) {
+      const int head = devices_.hmd_index();
+      if (head >= 0 && devices_.info(head).serial == "PICO_HMD" &&
+          devices_.info(head).model.find("PICO 4") == 0) {
+        constexpr double lead_seconds = 0.030;
+        constexpr double max_shift_m = 0.080;
+        const V3 velocity = FromVr(pose.vecVelocity);
+        const double speed = norm(velocity);
+        if (std::isfinite(speed) && speed > 0) {
+          const double dt = std::min(lead_seconds, max_shift_m / speed);
+          for (int i = 0; i < 3; ++i) pose.vecPosition[i] += pose.vecVelocity[i] * dt;
+        }
+        if (const auto *selected = current_.load()) {
+          const auto &profile_ = *selected;
+          V3 position;
+          Quat orientation;
+          RawPose(pose, &position, &orientation);
+          V3 relative = position - profile_.center;
+          V3 shift = profile_.shift;
+          for (int i = 0; i < 3; ++i) shift += profile_.slope[i] * relative[i];
+          const double length = norm(shift);
+          if (length > 0.035) shift = shift * (0.035 / length);
+          if (Finite(shift)) v.x.t += Rotate(v.x.q, shift);
+          for (const auto &trim : profile_.lower) {
+            if (trim.serial != devices_.info(device).serial) continue;
+            const double height = (Rotate(v.x.q, position) + v.x.t).y;
+            if (!std::isfinite(height)) break;
+            const double t = std::clamp((1.05 - height) / 0.35, 0.0, 1.0);
+            v.x.t += Rotate(v.x.q, trim.delta) * (t * t * (3.0 - 2.0 * t));
+            break;
+          }
+        } else if (pico_height_profile_) {
+          // Local PICO calibration in metres, interpolated in headset space.
+          V3 position;
+          Quat orientation;
+          RawPose(pose, &position, &orientation);
+          const double height = (Rotate(v.x.q, position) + v.x.t).y;
+          if (std::isfinite(height)) {
+            const double low = std::clamp((1.0 - height) / 0.42, 0.0, 1.0);
+            const double high = std::clamp((height - 1.1) / 0.50, 0.0, 1.0);
+            v.x.t.y += 0.005 + 0.009 * low + 0.004 * high;
+          }
+        }
+      }
+    }
     PrependTransform(v.x, pose);
     moved_.fetch_add(1, std::memory_order_relaxed);
     return true;

@@ -71,6 +71,8 @@ class SteamVrHost : public Host, public PoseTap::Sink {
   // Driver Init: steamvr.activateMultipleDrivers (warning restart_steamvr when it was changed), Space Calibrator's
   // driver (warning space_calibrator_loaded).
   void Init();
+  void LoadRoomProfile(const std::string &text);
+  void SetPicoHeightProfile(bool enabled) { pico_height_profile_ = enabled; }
 
   // Host
   const char *name() const override { return "steamvr"; }
@@ -114,6 +116,22 @@ class SteamVrHost : public Host, public PoseTap::Sink {
   std::atomic<int> hand_device_[2];    // HandDevice's last choice per hand; -1 none
   bool pad_down_[2] = {false, false};  // trackpad click from the force, per hand
   double pad_since_[2] = {0, 0};       // s, start of that click
+  bool pico_height_profile_ = false;  // configured before Start
+  struct RoomProfile {
+    V3 center, slope[3], shift, bases[3];
+    struct Trim { std::string serial; V3 delta; };
+    std::vector<Trim> lower;
+    std::string ids[3], hands[2];
+    int slot = 0;
+  };
+  std::vector<RoomProfile> rooms_;
+  std::atomic<const RoomProfile *> current_{nullptr};
+  std::string probe_;
+  double next_probe_ = -1;
+ public:
+  void AddRoom(const std::string &text, int slot);
+  void SetProbe(const std::string &path) { probe_ = path; }
+ private:
   TransformSlot slot_;
   SteamVrStations stations_;
   AppLauncher app_;

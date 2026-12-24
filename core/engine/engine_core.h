@@ -89,6 +89,7 @@ class EngineCore {
   // tilt), the frame's turn on top of it now, the reference frame's key.
   bool GravityFrame(M3 &C, M3 &turn, std::string &key);
   void SetGravity(bool on, const M3 &tilt) {  // worker thread, as Tick
+    on = on && !pico_camera_;
     frame_.SetGravity(on, tilt);
     gravity_on_ = on;
   }
@@ -177,6 +178,10 @@ class EngineCore {
   std::map<std::string, std::pair<V3, M3>> raw_;
   std::map<std::string, int> channels_;
   bool room_raw_ = false;
+  std::atomic<bool> pico_camera_{false};
+  bool pico_confirmed_ = false;
+  RoomFile pico_reference_;
+  bool pico_holding_ = false;
   bool gravity_on_ = false;  // the gravity filter's level is applied (SetGravity)
   std::string origin_raw_ = "runtime", room_id_raw_;
   uint64_t epoch_raw_ = 0, epoch_ = 0;  // the source's epoch: as set, and as Tick last saw it

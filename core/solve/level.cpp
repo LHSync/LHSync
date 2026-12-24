@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 
 #include "core/math/linalg.h"
@@ -17,15 +18,60 @@
 namespace lhsync {
 
 // The 4-DOF fit with the stations also tilted about pivot, on the same sightings.
-bool Solver::Level(V3 pivot, LevelR &out) {
+bool Solver::Level(V3 pivot, LevelR &out, bool confirm_pico) {
   if (!has_x_) return false;
+  if (LevelFrom(pivot, out, confirm_pico, x_)) return true;
+  if (!confirm_pico) return false;
+
+  // A strong pair can put the initial yaw in the wrong basin. Start the
+  // six-parameter fit from a few distinct candidates with wider support.
+  std::vector<std::string> keys;
+  std::vector<V3> stations, axes;
+  Stations(keys, stations, axes);
+  if (stations.size() != 3) return false;
+  Rays rays = Thin(GetRays(std::max(seen_ - 150.0, since_)));
+  if (rays.size() < 60) return false;
+  std::vector<X4> hypotheses;
+  Hypotheses(rays, stations, hypotheses, 450);
+  std::vector<int> sample;
+  for (size_t n = 0, stride = std::max<size_t>(1, (rays.size() + 299) / 300); n < rays.size(); n += stride)
+    sample.push_back((int)n);
+  std::vector<int> support;
+  BatchSupport(hypotheses, stations, axes, rays, sample, 5.0, support);
+  std::vector<size_t> order(hypotheses.size());
+  std::iota(order.begin(), order.end(), 0);
+  auto score = [&](size_t i) {
+    const int *c = &support[i * 3];
+    return 3 * std::min({c[0], c[1], c[2]}) + (c[0] + c[1] + c[2] - std::max({c[0], c[1], c[2]}));
+  };
+  std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return score(a) > score(b); });
+  std::vector<X4> tried{x_};
+  bool found = false;
+  for (size_t i : order) {
+    const X4 &h = hypotheses[i];
+    if (std::any_of(tried.begin(), tried.end(), [&](const X4 &x) { return Apart(h, x, stations) < 0.25; }))
+      continue;
+    tried.push_back(h);
+    LevelR fit;
+    if (LevelFrom(pivot, fit, true, h) && (!found || fit.med < out.med)) {
+      out = fit;
+      found = true;
+    }
+    if (tried.size() >= 5) break;
+  }
+  return found;
+}
+
+bool Solver::LevelFrom(V3 pivot, LevelR &out, bool confirm_pico, const X4 &seed) {
   std::vector<std::string> keys;
   std::vector<V3> S0, Z0;
   Stations(keys, S0, Z0);
   if ((int)S0.size() < LEVEL_STATIONS) return false;
   const double now = seen_;
-  Rays r = GetRays(std::max(now - WIN, since_));
-  X4 x = x_;
+  const double window = confirm_pico ? 150.0 : WIN;
+  const double dim_gate = confirm_pico ? 6.0 : DimGate();
+  Rays r = GetRays(std::max(now - window, since_));
+  X4 x = seed;
   M3 L;
   std::vector<V3> S(S0.size()), Z(Z0.size());
   auto level = [&] {
@@ -36,7 +82,7 @@ bool Solver::Level(V3 pivot, LevelR &out) {
   // takes those in.
   for (double gate : {16.0, 6.0, GATE, 0.6}) {
     level();
-    f = Fit(x, S, Z, r, now, gate, nullptr, &pivot, DimGate());
+    f = Fit(x, S, Z, r, now, gate, nullptr, &pivot, dim_gate);
     if (!f.ok) return false;
     x = f.x;
     L = f.tilt * L;
@@ -56,6 +102,7 @@ bool Solver::Level(V3 pivot, LevelR &out) {
     if (a < INLIER) in.push_back(a);
   }
   if (held < LEVEL_STATIONS || in.empty()) return false;
+  if (confirm_pico && (held != (int)S.size() || S.size() != 3)) return false;
   double med = Median(in);
   if (med > LEVEL_MED) return false;
   std::vector<V3> ts;  // the tilt step of each time slice, rotation vector (rad)
@@ -69,7 +116,13 @@ bool Solver::Level(V3 pivot, LevelR &out) {
         s.C.push_back(r.C[n]); s.B.push_back(r.B[n]); s.A.push_back(r.A[n]);
       }
     if (s.size() < LEVEL_SLICE_RAYS) continue;
-    FitR g = Fit(x, S, Z, s, now, 0.6, nullptr, &pivot, DimGate());
+    if (confirm_pico) {
+      std::vector<int> support;
+      Support(x, S, Z, Thin(s), INLIER, support);
+      if (std::count_if(support.begin(), support.end(), [](int n) { return n >= LEVEL_CELLS; }) < 2)
+        continue;
+    }
+    FitR g = Fit(x, S, Z, s, now, 0.6, nullptr, &pivot, dim_gate);
     if (!g.ok) continue;
     const M3 &R = g.tilt;
     ts.push_back(V3{R.m[2][1] - R.m[1][2], R.m[0][2] - R.m[2][0], R.m[1][0] - R.m[0][1]} * 0.5);

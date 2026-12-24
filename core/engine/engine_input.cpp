@@ -23,6 +23,7 @@ bool EngineCore::SetCalibration(const std::string &json, std::string *err) {
   if (!left_out.empty()) emit_("rig.cameras_unused", {FStr("cameras", left_out)});
   // The frame grid uses the rig's listed periods; learned when the list is empty or learn_grid is set.
   grid_periods_ = cfg_.learn_grid ? std::vector<double>() : traits_.grid_periods_s;
+  pico_camera_.store(rig_.codename == "PICOA8110");
   solver_.SetDimDots(traits_.dim_dots);
   grid_ = FrameGrid(grid_periods_);
   grid_logged_.clear();

@@ -143,6 +143,9 @@ static void device_info(void) {
   ll_underscores(serial);
   ll_underscores(model);
   ll_underscores(fw);
+#ifdef LHSYNC_PICO4
+  strcpy(codename, "PICOA8110");
+#endif
   ll_underscores(codename);
   ident.serial = serial;
   ident.model = model;
@@ -254,6 +257,10 @@ static void relay_line(struct client *c, char *ln, size_t len) {
 static int on_link(uint32_t a) {
   struct pr_net nets[PR_MAX_NETS];
   int n = pr_interfaces(nets, PR_MAX_NETS, 0);
+#ifdef LHSYNC_PICO4
+  extern int pico_peer(unsigned);
+  if (!pico_peer(a)) return 0;
+#endif
   return pr_on_link(a, nets, n);
 }
 
@@ -264,7 +271,9 @@ static const char *peers(void) {
   double now = mono();
   if (now - peers_at < PEERS_EVERY_S) return peer_list;
   peers_at = now;
+#ifndef LHSYNC_PICO4
   pr_peers(peer_list, sizeof peer_list, TCP_PORT, UDP_PORT);
+#endif
   return peer_list;
 }
 

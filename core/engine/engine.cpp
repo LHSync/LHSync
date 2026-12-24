@@ -404,6 +404,10 @@ EngineCore::EngineCore(CoreConfig cfg, EmitFn emit)
 
       solver_(emit_, 1, std::map<std::string, V3>()) {
   if (cfg_.arrival_clock) pose_delay_ = kPoseDelayArrival;
+  if (!cfg_.dir.empty()) {
+    int line = 0;
+    pico_reference_.Load(Join(cfg_.dir, "pico-reference.json"), &line);
+  }
   EngineProbe::Register(this);
   solver_.SetBody([this](const X4 &x) { return BodyDist(x); });
   solver_.SetMotion([this](const X4 &x, double &moved) { return BodyMotion(x, moved); });
@@ -457,6 +461,7 @@ void EngineCore::ClearAlignment() {
     std::lock_guard<std::mutex> g(st_m_);
     last_st_ = StepStat();
   }
+  pico_confirmed_ = false;
   have_applied_ = false;
   applied_ = X4{};
   lock_time_ = -1;
@@ -588,11 +593,15 @@ bool EngineCore::GravityFrame(M3 &C, M3 &turn, std::string &key) {
 
 // The camera level.
 void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
-  if (gravity_on_) return;  // the gravity filter's level is applied
+  const bool confirm_pico = pico_camera_ && raw.size() == 3;
+  if (gravity_on_) return;
   if (!sfile_.loaded || frame_.ok() != 1 || !solver_.has_x() || now - lock_time_ < kLevelSettle) return;
   if (!(BodyDist(solver_.x()) < kLevelBody)) return;
+  // A pair can fit a wrong yaw very tightly. Give a previously measured
+  // room time to reacquire the third station before estimating tilt again.
+  if (confirm_pico && sfile_.level_n >= 3 && (pico_confirmed_ || now - lock_time_ < 90.0)) return;
   Solver::LevelR lv;
-  if (!solver_.Level(sfile_.anchor_p, lv)) return;
+  if (!solver_.Level(sfile_.anchor_p, lv, confirm_pico)) return;
   if (lv.sd * kDeg > kLevelSd) return;  // the time slices disagree
   double step = RotDeg(lv.tilt);
   if (RotDeg(lv.tilt * sfile_.level) > (frame_.room() ? kLevelMaxHeld : kMaxRot)) return;  // over the limit of a level
@@ -603,10 +612,10 @@ void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, 
     return;
   }
   level_far_ = false;
-  if (!moved && sfile_.level_n > 0 && now - level_read_ < kLevelEvery) return;  // a restart is taken at once
+  if (!moved && (!confirm_pico || pico_confirmed_) && sfile_.level_n > 0 && now - level_read_ < kLevelEvery) return;  // a restart is taken at once
   level_read_ = now;
   int n = moved ? 0 : std::min(sfile_.level_n, kLevelMemory - 1);
-  double share = 1.0 / (n + 1);
+  double share = confirm_pico && !pico_confirmed_ ? 1.0 : 1.0 / (n + 1);
   Quat q = ToQuat(lv.tilt);  // the reading's share of its turn, about the same axis
   double half = std::atan2(std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z), q.w), s = std::sin(half * share);
   double k = half > 1e-12 ? s / std::sin(half) : share;
@@ -625,6 +634,7 @@ void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, 
   x[0] += share * Wrap(lv.x[0] - x[0]);
   for (int i = 1; i < 4; i++) x[i] += share * (lv.x[i] - x[i]);
   solver_.Relevel(x);
+  if (confirm_pico) pico_confirmed_ = true;
   emit_("level.step", {FNum("step_deg", step * share, 3), FNum("reading_deg", step, 3), FInt("readings", sfile_.level_n),
                        FBool("restarted", moved), FNum("level_deg", RotDeg(L), 2), FInt("stations", lv.stations),
                        FNum("median_deg", lv.med, 3)});
@@ -903,7 +913,11 @@ void EngineCore::SteadyStep(const std::map<std::string, std::pair<V3, M3>> &raw,
       emit_("room.steady_restart", {FStr("station", kv.first), FNum("off_mm", off * 1000, 1), FInt("steps", (int64_t)s.n),
                                     FInt("off_steps", s.off), FBool("sightings_dropped", far)});
       s = {p, 1, 0};
-      if (far) solver_.StationsMoved(last_step_);
+      if (far) {
+        if (pico_camera_) sfile_.level_n = 0;
+        solver_.StationsMoved(last_step_);
+        pico_confirmed_ = false;
+      }
     } else if (settled) {
       s.n = std::min(s.n + 1, kSteadySteps);
       s.p += (p - s.p) * (1 / s.n);
@@ -1001,6 +1015,32 @@ Transform EngineCore::TickStep(double now) {
       room_id_ = room_id_raw_;
       epoch = epoch_raw_;
     }
+    // A single re-estimated base does not redefine an otherwise stable room.
+    // Compare against a fixed survey, never against the previous incremental update.
+    bool hold = false;
+    const auto &survey = pico_reference_;
+    if (pico_camera_ && room && survey.loaded && origin_ == "openhouse" && survey.origin == origin_ &&
+        !room_id_.empty() && room_id_ == survey.room && raw.size() == 3 && survey.ref.size() == 3 &&
+        sfile_.loaded && sfile_.room == room_id_ && sfile_.level_n >= 3) {
+      int stable = 0;
+      auto changed = raw.end();
+      for (auto it = raw.begin(); it != raw.end(); ++it) {
+        const auto ref = survey.ref.find(it->first);
+        if (ref == survey.ref.end()) continue;
+        const double distance = norm(it->second.first - ref->second.first);
+        const double angle = RotDeg(it->second.second * T(ref->second.second));
+        if (distance <= 0.025 && angle <= 1.5) ++stable;
+        else if (distance <= 0.10 && angle <= 4.0) changed = it;
+      }
+      if (stable == 2 && changed != raw.end()) {
+        changed->second = survey.ref.at(changed->first);
+        hold = true;
+      }
+    }
+    if (hold != pico_holding_) {
+      pico_holding_ = hold;
+      emit_("pico.reference", {FBool("held", hold)});
+    }
     // A new epoch of the station source: it placed a station again.
     if (have_epoch_ && epoch != epoch_) {
       double moved = 0;
@@ -1011,7 +1051,11 @@ Transform EngineCore::TickStep(double now) {
         else moved = std::max(moved, norm(kv.second.first - it->second));
       }
       bool drop = !same || moved >= kEpochMoved;
-      if (drop) solver_.StationsMoved(now);
+      if (drop) {
+        if (pico_camera_ && same && moved >= kEpochMoved) sfile_.level_n = 0;
+        solver_.StationsMoved(now);
+        pico_confirmed_ = false;
+      }
       std::vector<Field> f{FInt("epoch", (int64_t)epoch)};
       if (same) f.push_back(FNum("moved_mm", moved * 1000, 1));
       f.push_back(FBool("sightings_dropped", drop));
@@ -1110,7 +1154,11 @@ Transform EngineCore::TickStep(double now) {
     if (have_applied_) solver_.SetShown(applied_);
     StepStat st = solver_.Step(now);
     bool reset = solver_.resets() != resets_seen_;
-    if (reset) { resets_seen_ = solver_.resets(); lock_time_ = now; }
+    if (reset) {
+      resets_seen_ = solver_.resets();
+      lock_time_ = now;
+      pico_confirmed_ = false;
+    }
     // Locked: two stations have 10 fitting sightings.
     {
       int best = 0;
@@ -1121,6 +1169,12 @@ Transform EngineCore::TickStep(double now) {
     {
       std::lock_guard<std::mutex> g(st_m_);
       last_st_ = st;
+    }
+    if (pico_camera_ && locked_ && raw.size() == 3 && sfile_.level_n >= 3 && !pico_confirmed_ &&
+        st.has_med && st.med <= LEVEL_MED && st.per.size() == 3 && st.cond &&
+        std::all_of(st.per.begin(), st.per.end(), [](const auto &entry) { return entry.second >= 2 * kLockInliers; })) {
+      pico_confirmed_ = true;
+      emit_("level.restored", {FNum("level_deg", RotDeg(sfile_.level), 2), FNum("median_deg", st.med, 3)});
     }
     // Locked: align.station_fit and align.fit_report every 300 s and when the lock ends.
     auto fit_line = [&](const char *what) {
@@ -1249,7 +1303,7 @@ Transform EngineCore::TickStep(double now) {
   }
   // Slew toward the alignment, faster while the head turns or walks (kSlew*); a correction over kJumpApply applies at once.
   Transform out;
-  if (!solver_.has_x()) return out;
+  if (!solver_.has_x() || (pico_camera_ && placed_.size() == 3 && !pico_confirmed_)) return out;
   X4 x = solver_.x();
   if (!have_applied_) { applied_ = x; have_applied_ = true; }
   else if (!paused_) {
@@ -1331,7 +1385,7 @@ EngineCore::Status EngineCore::GetStatus(double now) {
   s.cond = st.cond;
   s.n = st.n;
   s.med = st.has_med ? st.med : -1;
-  s.locked = s.has_x && locked_;
+  s.locked = s.has_x && locked_ && (!pico_camera_ || placed_.size() != 3 || pico_confirmed_);
   s.locked_for = lock_time_ >= 0 ? now - lock_time_ : -1;
   if (s.has_x && have_applied_) {
     V3 hp{0, 1.5, 0};

@@ -5,6 +5,8 @@
 #include <string>
 
 #include "core/util/event.h"
+#include "core/util/files.h"
+#include "platform/paths.h"
 #include "hosts/steamvr/devices.h"
 #include "hosts/steamvr/local_sources.h"
 #include "hosts/steamvr/steamvr_host.h"
@@ -43,6 +45,16 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     }
     LocalSources local = MakeLocalSources();
     if (!head_) head_ = std::move(local.head);
+    host_->SetPicoHeightProfile(FileExists(platform::ModuleDir() + "/pico4-height.enable"));
+    std::string profile;
+    ReadFile(platform::ModuleDir() + "/pico4-room.txt", profile);
+    host_->LoadRoomProfile(profile);
+    host_->SetProbe(platform::ModuleDir() + "/pico-calibration");
+    for (int i = 1; i <= 32; ++i) {
+      std::string data;
+      if (ReadFile(platform::ModuleDir() + "/pico-room-" + std::to_string(i) + ".txt", data))
+        host_->AddRoom(data, i);
+    }
     host_->Init();
     service_ = std::make_unique<Service>(*host_, ServiceOptions());
     log_.SetNext(service_->events());
