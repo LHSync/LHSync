@@ -121,6 +121,16 @@ StatusModel ParseStatus(const JVal &msg) {
   s.paused = B(al, "paused", false);
   s.yaw_deg = N(al, "yaw_deg");
   s.median_deg = NotNegative(al, "median_deg");
+  if(al)if(const JVal *q=Obj(*al,"quality")) {
+    auto errors=[](const JVal *x) {
+      return StatusModel::Errors{I(x,"count",0),I(x,"outside",0),
+                                  NotNegative(x,"median_deg"),NotNegative(x,"p90_deg")};
+    };
+    s.quality_rays=I(q,"rays",0);
+    s.quality=errors(Obj(*q,"total"));
+    if(const JVal *cams=q->get("cameras"); cams && cams->t==JVal::Arr)
+      for(const auto &c:cams->a)if(s.camera_quality.size()<4)s.camera_quality.push_back(errors(&c));
+  }
   s.sightings = N(al, "sightings");
   s.since_s = NotNegative(al, "since_s");
   s.settling_cm = N(al, "settling_cm");
@@ -140,6 +150,9 @@ StatusModel ParseStatus(const JVal &msg) {
   if (const JVal *tap = Obj(msg, "tap")) {
     s.has_tap = true;
     s.tap_installed = B(tap, "installed", false);
+    s.hand_active = B(tap, "hand_active", false);
+    s.hand_recent = B(tap, "hand_recent", false);
+    s.hand_median_mm = N(tap, "hand_median_mm");
     s.tap_calls = N(tap, "calls");
     s.tap_hmd_poses = N(tap, "hmd_poses");
     s.tap_lighthouse_poses = N(tap, "lighthouse_poses");

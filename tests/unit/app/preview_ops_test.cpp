@@ -7,6 +7,7 @@
 
 #include "app/pages/page_app.h"
 #include "app/pages/samples.h"
+#include "app/pages/strings.h"
 #include "third_party/doctest/doctest.h"
 #include "ui/recording_canvas.h"
 #include "ui/theme.h"
@@ -65,7 +66,7 @@ struct Extent {
 
 TEST_CASE("preview: draw calls with the recording canvas's measure") {
   std::vector<pages::Sample> samples = pages::PreviewSamples("2.0.0");
-  CHECK(samples.size() == 83);
+  CHECK(samples.size() == 83 + 2 * pages::kTabCount);
   std::string all;
   size_t ops = 0;
   for (const pages::Sample &s : samples) {
@@ -90,6 +91,7 @@ TEST_CASE("preview: no text leaves its card or the page, or overlaps another tex
   auto width = [&](const std::string &t, ui::Type type) { return measure.MeasureText(t, type); };
   int texts = 0, problems = 0;
   for (const pages::Sample &s : pages::PreviewSamples("2.0.0")) {
+    pages::russian = s.name.find("pico_ru_") == 0;
     ui::RecordingCanvas cv(width);
     std::vector<DrawOp> list = Record(s, cv);
     std::vector<ui::Rect> clips;

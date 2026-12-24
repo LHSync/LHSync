@@ -87,6 +87,7 @@ LineKind KindOf(const std::string &line) {
     case 'H': return LineKind::Hello;
     case 'C': return LineKind::Calibration;
     case 'F': return LineKind::Frame;
+    case 'G': return LineKind::Gyro;
     case 'P': return LineKind::Ping;
     case 'Q': return LineKind::Pong;
     case 'T': return LineKind::Text;
@@ -215,6 +216,18 @@ std::string FormatCalibrationHeader(const CalibrationHeader &c) {
   std::string s = "C " + std::to_string(c.len);
   if (!c.name.empty()) s += " " + c.name;
   return s;
+}
+
+bool ParseGyro(const std::string &line, double &hs, double &speed) {
+  if (line.size()>40 || line.find('\0')!=std::string::npos) return false;
+  const auto v=Tokens(line);
+  int64_t us;
+  int mdps;
+  if (v.size()!=3 || v[0]!="G" || !ToInt64(v[1],us) || us<=0 ||
+      !ToInt(v[2],mdps) || mdps<0 || mdps>2000000) return false;
+  hs=us/1e6;
+  speed=mdps/1e3;
+  return true;
 }
 
 bool ParseFrame(const char *line, CameraFrame &out) {

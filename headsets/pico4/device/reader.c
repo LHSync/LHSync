@@ -1,4 +1,4 @@
-// PICO OS 5.13.8 A8110 only. ABI of libtrackingclient.pxr.so.
+// PXR four-camera ABI, 640x480. Verify live frames before enabling autostart.
 // Freestanding build links Android libc and libdl. No images leave this process.
 extern void __libc_init(void*,void*,void*,void*);
 extern int printf(const char*,...),usleep(unsigned),atoi(const char*),fflush(void*);
@@ -15,6 +15,7 @@ extern long write(int,const void*,unsigned long);
 extern void *memcpy(void*,const void*,unsigned long);
 extern void (*signal(int,void(*)(int)))(int);
 static volatile int stop;
+#include "gyro.h"
 static void done(int s){stop=1;}
 static unsigned char pixels[640*480],hot[1200];
 static unsigned short cells[1200];
@@ -53,7 +54,9 @@ int main(int argc,char**argv){
  unsigned long last[4]={0};
  for(int i=0;i<4;i++)ok[i]=attach(ctx,type[i])==0;
  long start=mono(),lastgood=start;
+ gyro_start();
  while(!stop){
+  gyro_read();
   long now=mono(),offset=now-qt();
   for(int i=0;i<4;i++){
    if(!ok[i])continue;
@@ -69,6 +72,7 @@ int main(int argc,char**argv){
   if(now-lastgood>8000000000L || (argc>1&&now-start>1000000000L))break;
   usleep(3000);
  }
+ gyro_stop();
  for(int i=0;i<4;i++)if(ok[i])detach(ctx,type[i]);
  return 0;
 }

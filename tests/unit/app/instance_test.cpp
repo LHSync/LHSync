@@ -8,7 +8,7 @@ using namespace lhsync;
 
 TEST_CASE("app instance name") {
 #ifdef _WIN32
-  CHECK(platform::AppInstanceName() == "LHSync-app");
+  CHECK(platform::AppInstanceName() == "LHSync-PICO-04-app");
 #else
   CHECK(platform::AppInstanceName().rfind("lhsync-app-", 0) == 0);
 #endif

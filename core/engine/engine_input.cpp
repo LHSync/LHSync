@@ -17,13 +17,15 @@ bool EngineCore::SetCalibration(const std::string &json, std::string *err) {
   RigTraits traits;
   if (!ParseRig(json, rig, traits, err)) return false;
   rig_ = rig;
+  gyro_={};
   traits_ = traits;
   have_optics_ = true;
   std::string left_out = rig_.Unused();
   if (!left_out.empty()) emit_("rig.cameras_unused", {FStr("cameras", left_out)});
   // The frame grid uses the rig's listed periods; learned when the list is empty or learn_grid is set.
   grid_periods_ = cfg_.learn_grid ? std::vector<double>() : traits_.grid_periods_s;
-  pico_camera_.store(rig_.codename == "PICOA8110");
+  // Older headset services did not send camera_api.
+  pico_camera_.store(traits_.pxr_camera || rig_.codename.rfind("PICO",0)==0);
   solver_.SetDimDots(traits_.dim_dots);
   grid_ = FrameGrid(grid_periods_);
   grid_logged_.clear();
@@ -33,6 +35,10 @@ bool EngineCore::SetCalibration(const std::string &json, std::string *err) {
 void EngineCore::HeadsetReset() {
   std::lock_guard<std::mutex> g(net_);
   clock_.Clear();
+  audit_.clear();
+  gyro_={};
+  gyro_frames_=gyro_blocked_=0;
+  gyro_log_=-1e9;
   grid_ = FrameGrid(grid_periods_);
   grid_logged_.clear();
   waiting_.clear();
@@ -135,6 +141,25 @@ double EngineCore::BodyMotion(const X4 &x, double &moved) {
   return nh > 0 && nd > 0 ? num / std::sqrt(nh * nd) : NAN;
 }
 
+void EngineCore::OnGyro(double pc,double hs,double speed) {
+  if (!automatic_room_ || !pico_camera_ || cfg_.arrival_clock || hmd_src_!=1) return;
+  std::lock_guard<std::mutex> g(net_);
+  double t;
+  if (!clock_.Map(hs,t) || t>pc+.01 || t<pc-.15 || !gyro_.Add(t,speed)) return;
+  if (gyro_.accepted==1 && pc-gyro_log_>1) {
+    emit_("pico.gyro_start",{FStr("preview","0.2.0"),FNum("age_ms",(pc-t)*1000,2)});
+    gyro_log_=pc;
+  }
+  bool was=gyro_.valid;
+  if (gyro_.Estimate(pc,poses_) && (pc-gyro_log_>=10 || was!=gyro_.valid || gyro_.accepted<900)) {
+    emit_("pico.gyro",{FInt("samples",gyro_.accepted),FInt("frames",gyro_frames_),
+          FInt("fast_frames",gyro_blocked_),FBool("confident",gyro_.valid),
+          FNum("lead_ms",gyro_.valid ? gyro_.lead*1000 : 0,1),
+          FNum("adjust_ms",gyro_.Correction(t)*1000,2),FNum("optical_ms",pose_delay_*1000,2)});
+    gyro_log_=pc;
+  }
+}
+
 void EngineCore::OnCameraFrame(double pc, const CameraFrame &frame) {
   if (OnFrame(pc, frame) && digest_) DigestFrame();
 }
@@ -184,6 +209,8 @@ bool EngineCore::OnFrame(double pc, const CameraFrame &frame) {
   fd_.mapped = true;
   fd_.grid_pc = grid_pc;
   double pose_delay = pose_delay_;
+  if (automatic_room_ && pico_camera_ && hmd_src_==1 && have_lag)
+    pose_delay+=gyro_.Correction(grid_pc);
   double t = grid_pc - pose_delay - (have_lag ? 0.0 : kLagFallback);
   waiting_.push_back({pc, t, hg, grid_pc, cam, have_lag, std::move(bl)});
   // The frames whose head pose is in (a pose after their pose time) or that waited kPoseWait, oldest first.
@@ -222,20 +249,34 @@ void EngineCore::Use(const Shot &f) {
       }
     prev = big;
   }
-  if (still) { spots_.still += nb; return; }
+  const bool audit=automatic_room_ && pico_camera_ && have_lag;
+  if (still) { spots_.still += nb; if(!audit)return; }
+  double physical;
+  bool gyro_fast=false;
+  if (automatic_room_ && pico_camera_ && hmd_src_==1 && have_lag && gyro_.Speed(grid_pc,physical)) {
+    ++gyro_frames_;
+    gyro_fast=physical>kWmax;
+    if (gyro_fast) ++gyro_blocked_;
+    w=std::max(w,physical);
+  }
   M3 Rc;
   V3 tc;
-  if (have_lag && w <= kWmax && rig_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
+  if (!still && have_lag && w <= kWmax && rig_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
   for (const Spot &b : bl) {
     int x10 = b.x10, y10 = b.y10, npx = b.npx;
-    if (npx > traits_.blob_px_max) { spots_.big++; continue; }
+    if (npx > traits_.blob_px_max) { if(!still)spots_.big++; continue; }
     V3 o, d, o1, d1, o2, d2;
-    if (!rig_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 - 0.5, o, d)) { spots_.other++; continue; }
+    if (!rig_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 - 0.5, o, d)) { if(!still)spots_.other++; continue; }
+    if(audit && w<=kWmax) {
+      audit_.push_back({t,p+R*o,R*d,cam});
+      while(audit_.size()>12000 || audit_.front().t<t-10.)audit_.pop_front();
+    }
+    if(still)continue;
     double sr = 0;
     if (rig_.Ray(cam, x10 / 10.0 + 0.5, y10 / 10.0 - 0.5, o1, d1) &&
         rig_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 + 0.5, o2, d2))
       sr = npx * norm(cross(d1 - d, d2 - d));
-    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr);
+    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr, gyro_fast);
     if (w > kWmax) { spots_.fast++; continue; }
     bool bright = b.peak >= kBright;
     if (probe_) probe_({t, cam, p + R * o, R * d, bright, sr, w});

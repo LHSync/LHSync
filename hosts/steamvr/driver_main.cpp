@@ -50,6 +50,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     ReadFile(platform::ModuleDir() + "/pico4-room.txt", profile);
     host_->LoadRoomProfile(profile);
     host_->SetProbe(platform::ModuleDir() + "/pico-calibration");
+    host_->SetModeFile(platform::ModuleDir() + "/pico-room.mode");
     for (int i = 1; i <= 32; ++i) {
       std::string data;
       if (ReadFile(platform::ModuleDir() + "/pico-room-" + std::to_string(i) + ".txt", data))

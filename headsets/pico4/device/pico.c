@@ -9,14 +9,30 @@
 #include <signal.h>
 #include <sys/prctl.h>
 
-const char *const hs_capture_name="PICO4";
+const char *const hs_capture_name="PICO";
 static char rig[8192];
 static unsigned allowed;
 static int valid;
 int pico_peer(unsigned a){return a==allowed || a==htonl(0x7f000001);}
 void hs_log(const char *s){fprintf(stderr,"%s\n",s);}
+// Static musl build. Only run fixed getprop commands, never shell device data.
+static char product[96],model[96],firmware[96];
+static void prop(char *out,const char *command,const char *fallback){
+ FILE *in=popen(command,"r");
+ if(in){
+  if(!fgets(out,96,in)) out[0]=0;
+  pclose(in);
+ }
+ out[strcspn(out,"\r\n")]=0;
+ if(!out[0])snprintf(out,96,"%s",fallback);
+ for(char *p=out;*p;p++)if(!strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_. ",*p))*p='_';
+}
+const char *pico_product(void){return product;}
 void hs_device_info(char *s,char *m,char *f,size_t n){
- snprintf(s,n,"PICO4-local");snprintf(m,n,"PICO_4");snprintf(f,n,"5.13.8");
+ prop(product,"/system/bin/getprop ro.product.device","unknown");
+ prop(model,"/system/bin/getprop ro.product.model","PICO");
+ prop(firmware,"/system/bin/getprop ro.build.display.id","unknown");
+ snprintf(s,n,"PICO4-local");snprintf(m,n,"%s",model);snprintf(f,n,"%s",firmware);
 }
 static int numbers(char *yaml,char *key,double *v,int n){
  char *p=strstr(yaml,key);if(!p||!(p=strchr(p,'[')))return 0;
@@ -56,7 +72,7 @@ static int lens(double xi,double *d,double *k){
 }
 static int calibrate(void){
  FILE *out=fmemopen(rig,sizeof rig,"w");if(!out)return 0;
- fprintf(out,"{\"kind\":\"lhsync_rig\",\"version\":1,\"headset\":{\"model\":\"PICO 4\",\"codename\":\"PICOA8110\"},\"frames\":{\"time\":\"exposure\",\"periods_s\":[0.033333333]},\"dots\":\"dim\",\"cameras\":[");
+ fprintf(out,"{\"kind\":\"lhsync_rig\",\"version\":1,\"headset\":{\"model\":\"%s\",\"codename\":\"%s\",\"camera_api\":\"pxr\"},\"frames\":{\"time\":\"exposure\",\"periods_s\":[0.033333333]},\"dots\":\"dim\",\"cameras\":[",model,product);
  for(int c=0;c<4;c++){
   char path[128],y[4096]={0};
   snprintf(path,sizeof path,"/mnt/vendor/persist/pvr/mav0/cam%d/sensor.yaml",c);
@@ -90,7 +106,7 @@ int hs_self_check(char *msg,size_t n){
  msg[0]=0;return 0;
 }
 pid_t hs_capture_start(int fd,char *msg,size_t n){
- snprintf(msg,n,"PICO 4 short exposures");
+ snprintf(msg,n,"PICO 0.5 gyro + short exposures");
  pid_t parent=getpid(),pid=fork();
  if(!pid){
   prctl(PR_SET_PDEATHSIG,SIGTERM);

@@ -29,6 +29,7 @@ class SetupRunner {
                                        std::string *error)>;
   struct Options {
     std::string adb_exe;               // "" : adb_found false
+    bool pico_detection = false;       // USB model only, no root or network discovery.
     std::vector<Module> builtin;       // the built-in modules, each with dir set to the folder of its install.file
     std::string modules_dir;           // the modules folder; "" : none
     uint16_t adb_server_port = 5037;

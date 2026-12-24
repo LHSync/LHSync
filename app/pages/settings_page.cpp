@@ -35,6 +35,7 @@ float BuildSettingsPage(PageContext &c) {
   float y = kContentTop;
 
   for (const ToggleSpec &t : kToggles) {
+    if (m.pico.enabled && std::string(t.key) == "level_with_imu") continue;  // PICO uses camera leveling.
     if (monado && t.steamvr_only) continue;
     Rect box = RowBox(c, y);
     c.scene.Add<CardRow>(Scene::Content, box, Str(t.label));

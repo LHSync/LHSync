@@ -1,6 +1,11 @@
 // SteamVrHost: the Host of the SteamVR driver.
 #pragma once
+#include "hosts/steamvr/pico_geometry.h"
+#include "core/solve/pico_hand.h"
+#include <map>
+#include <deque>
 #include <atomic>
+#include <memory>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -82,7 +87,12 @@ class SteamVrHost : public Host, public PoseTap::Sink {
   bool Start(HostPoseSink *sink, std::string *error) override;
   void Stop() override;
   bool Stations(StationSnapshot &out) override;
+  void Complete(StationSnapshot &s) override;
   void Apply(const Transform &x, bool hide_unplaced) override;
+  bool SamplingRoom() const override { return sampling_.load(); }
+  bool AutomaticRoom() const override { return automatic_.load(); }
+  Transform RefineRoom(const Transform &x,bool enabled,bool paused) override;
+  void ResetAnchor() override;
   std::vector<std::string> Warnings() override;
   HostStats Stats() override;
   void StartApp() override;
@@ -118,22 +128,53 @@ class SteamVrHost : public Host, public PoseTap::Sink {
   double pad_since_[2] = {0, 0};       // s, start of that click
   bool pico_height_profile_ = false;  // configured before Start
   struct RoomProfile {
-    V3 center, slope[3], shift, bases[3];
+    V3 center, slope[3], shift;
+    bool rigid = false;
+    bool zones = false;
+    V3 bottom, up, band;
+    Quat correction{};
+    std::vector<V3> bases;
     struct Trim { std::string serial; V3 delta; };
     std::vector<Trim> lower;
-    std::string ids[3], hands[2];
+    std::vector<std::string> ids, hands;
     int slot = 0;
   };
-  std::vector<RoomProfile> rooms_;
-  std::atomic<const RoomProfile *> current_{nullptr};
+  using Room = std::shared_ptr<const RoomProfile>;
+  std::vector<Room> rooms_;  // Only init and the Apply thread touch this list.
+  Room current_;            // Snapshot shared with the pose callbacks.
+  std::atomic<bool> sampling_{false};
+  std::atomic<bool> automatic_{false};
+  std::string mode_file_;
+  std::string live_id_, live_result_, live_tick_;
+  double live_until_ = -1;
+  int original_slot_ = -1;
+  bool Matches(const RoomProfile &room, const StationSnapshot &snapshot, bool retained);
+  void LiveRequest(double now, const std::string &text, const StationSnapshot &snapshot, Room &best);
   std::string probe_;
   double next_probe_ = -1;
  public:
   void AddRoom(const std::string &text, int slot);
   void SetProbe(const std::string &path) { probe_ = path; }
+  void SetModeFile(const std::string &path) { mode_file_=path; }
  private:
   TransformSlot slot_;
   SteamVrStations stations_;
+  PicoGeometry geometry_;
+  StationSnapshot filtered_;
+  void AnchorPose(int index,double now,V3 p,Quat q);
+  std::atomic<bool> anchor_collect_{false};
+  std::mutex anchor_mutex_;
+  std::map<int,std::deque<hand::Pose>> anchor_poses_;
+  hand::Pose previous_head_{};
+  std::atomic<bool> frame_jump_{false};
+  double last_full_room_=-1;
+  StationSnapshot anchor_room_;
+  hand::Fit pending_, locked_;
+  Transform shown_;
+  double next_solve_=-1, next_report_=-1, last_step_=-1, last_fit_=-1;
+  std::atomic<double> lead_{0}, residual_{-1};
+  std::atomic<int> paired_{-1};
+  std::atomic<bool> recent_{false};
   AppLauncher app_;
   std::atomic<HostPoseSink *> sink_{nullptr};
   std::atomic<double> first_unplaced_{-1};  // s, first hidden pose since the last active transform; -1: none

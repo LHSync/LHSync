@@ -89,6 +89,19 @@ std::string StatusJson(const StatusInput &in, bool for_file) {
   w.Key("t").BeginArray().Num(e.t.x).Num(e.t.y).Num(e.t.z).EndArray();
   w.Key("median_deg").Num(e.median_deg).Key("sightings").Int(e.sightings).Key("since_s").Num(e.since_s);
   w.Key("settling_cm").Num(e.settling_cm);
+  if(e.quality.rays>0) {
+    auto errors=[&](const PicoErrors &s) {
+      w.BeginObject().Key("count").Int(s.count).Key("outside").Int(s.rejected)
+       .Key("median_deg").Num(s.median).Key("p90_deg").Num(s.p90).EndObject();
+    };
+    w.Key("quality").BeginObject().Key("rays").Int(e.quality.rays).Key("total");
+    errors(e.quality.total);
+    w.Key("cameras").BeginArray();
+    for(const auto &c:e.quality.cameras)errors(c);
+    w.EndArray().Key("stations").BeginArray();
+    for(const auto &b:e.quality.bases)errors(b);
+    w.EndArray().EndObject();
+  }
   w.EndObject();
 
   w.Key("timing").BeginObject().Key("pose_delay_ms").Num(e.pose_delay_ms).Key("learned").Bool(e.delay_learned);

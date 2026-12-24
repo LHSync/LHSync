@@ -52,15 +52,17 @@ float BuildStatusPage(PageContext &c) {
   sc.Add<Label>(Scene::Content, c.measure, kStateTitleX, kStateTitleBaseline + dy, v.title, Type::StateTitle, kText);
   Label &line = sc.Add<Label>(Scene::Content, c.measure, kStateTitleX, kStateLineBaseline + dy, v.line, Type::Body,
                               kTextSecondary);
-  float pause_x = kContentRight - kPauseWidth;
-  float realign_x = pause_x - kControlGap - kRealignWidth;
+  float pause_w = russian ? 158.f : kPauseWidth;
+  float align_w = russian ? 150.f : kRealignWidth;
+  float pause_x = kContentRight - pause_w;
+  float realign_x = pause_x - kControlGap - align_w;
   line.clip_right = realign_x - kRowControlGap;
   bool live = m.Live();
   bool off = v.code == "no_hmd" || v.code == "lighthouse_hmd" || v.code == "disabled";
-  sc.Add<Button>(Scene::Content, Rect{realign_x, kStateButtonY + dy, kRealignWidth, kButtonHeight},
+  sc.Add<Button>(Scene::Content, Rect{realign_x, kStateButtonY + dy, align_w, kButtonHeight},
                  Str("button.realign"), Button::OnPage, "cmd:realign", live && !off);
   bool paused = s.state == "paused" || s.paused;
-  sc.Add<Button>(Scene::Content, Rect{pause_x, kStateButtonY + dy, kPauseWidth, kButtonHeight},
+  sc.Add<Button>(Scene::Content, Rect{pause_x, kStateButtonY + dy, pause_w, kButtonHeight},
                  Str(paused ? "button.resume" : "button.pause"), Button::OnPage, paused ? "cmd:pause:0" : "cmd:pause:1",
                  live && (paused || s.has_alignment));
 
@@ -161,6 +163,20 @@ float BuildStatusPage(PageContext &c) {
     y += kRowHeight + kRowGap;
   }
 
+  // PICO support reports must also work without a running SteamVR service.
+  if (c.m.pico.enabled) {
+    const auto &p=c.m.pico;
+    CardRow &r=sc.Add<CardRow>(Scene::Content,RowBox(c,y),Bi("Диагностика PICO","PICO diagnostics"));
+    r.has_icon=true;
+    r.icon=Icon::Report;
+    r.description=Bi("ZIP без IP и серийных номеров. Для данных шлема выберите «Установка».",
+                     "ZIP without IPs or serials. To include headset details, go to Install.");
+    if (p.action=="report" || p.action=="reportusb") r.description=p.message.substr(0,p.message.find('\n'));
+    auto label=Bi("Создать ZIP","Save ZIP");
+    Rect b=ButtonBoxInRow(kContentRight-kRowRightPad,y-c.scroll,ButtonWidth(c.measure,label));
+    sc.Add<Button>(Scene::Content,b,label,Button::OnCard,"cmd:pico:report",!p.busy);
+    return y+kRowHeight;
+  }
   // Report.
   {
     CardRow &r = sc.Add<CardRow>(Scene::Content, RowBox(c, y), Str("row.report"));

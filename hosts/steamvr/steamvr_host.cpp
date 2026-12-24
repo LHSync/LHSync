@@ -202,9 +202,27 @@ void SteamVrHost::Stop() {
 
 bool SteamVrHost::Stations(StationSnapshot &out) { return stations_.Snapshot(devices_, out); }
 
+void SteamVrHost::Complete(StationSnapshot &s) {
+  const bool held=geometry_.holding;
+  const int head=devices_.hmd_index();
+  const bool pico=head>=0 && devices_.info(head).serial=="PICO_HMD" &&
+                  devices_.info(head).model.find("PICO 4")==0;
+  if (!pico) geometry_={};
+  s.geometry_filtered=pico && geometry_.Update(s,runtime_.Now(),sampling_.load());
+  // Keep the room identity during a brief occlusion. Manual matching
+  // still requires geometry_filtered and only the full map can start a fit.
+  const bool partial=pico && s.origin==StationOrigin::OpenHouse && s.held &&
+                     s.stations.size()<3 && s.placing+(int)s.stations.size()<=3;
+  filtered_=(s.geometry_filtered || partial) ? s : StationSnapshot{};
+  if (geometry_.holding!=held) Emit("pico.geometry",{FBool("held",geometry_.holding)});
+}
+
 // Loaded before Start. Coordinates and displacement are in raw Lighthouse metres.
 void SteamVrHost::LoadRoomProfile(const std::string &text) {
-  current_ = nullptr;
+  std::atomic_store(&current_, Room{});
+  sampling_.store(false);
+  live_id_.clear();
+  live_result_.clear();
   rooms_.clear();
   AddRoom(text, 0);
 }
@@ -213,20 +231,48 @@ void SteamVrHost::AddRoom(const std::string &text, int slot) {
   RoomProfile profile_{};
   profile_.slot = slot;
   std::istringstream input(text);
+  int bases = 3, hands = 2;  // Legacy profiles have fixed counts, slot 0 has no serials.
   if (slot) {
-    for (auto &id : profile_.ids) if (!(input >> id) || id.rfind("LHB-", 0)) return;
-    for (auto &id : profile_.hands) if (!(input >> id) || id.rfind("LHR-", 0)) return;
-    if (profile_.hands[0] == profile_.hands[1]) return;
+    if ((input >> std::ws).peek() == 'P') {
+      std::string tag;
+      if (!(input >> tag >> bases >> hands) || (tag != "PICO2" && tag != "PICO3" && tag != "PICO4") ||
+          bases < 2 || bases > 4 || hands < 1 || hands > 2) return;
+      profile_.zones = tag == "PICO4";
+      profile_.rigid = tag == "PICO3" || profile_.zones;
+    }
+    auto serials = [&](std::vector<std::string> &list, int count, const char *prefix) {
+      std::string id;
+      for (int i = 0; i < count; ++i) {
+        if (!(input >> id) || id.rfind(prefix, 0) || id.size() <= 4 ||
+            std::find(list.begin(), list.end(), id) != list.end()) return false;
+        list.push_back(id);
+      }
+      return true;
+    };
+    if (!serials(profile_.ids, bases, "LHB-") || !serials(profile_.hands, hands, "LHR-")) return;
   }
+  profile_.bases.resize(bases);
   auto read = [&](V3 &p, double limit) {
     return (input >> p.x >> p.y >> p.z) && norm(p) <= limit;
   };
   if (!read(profile_.center, 15)) return;
-  for (auto &row : profile_.slope) if (!read(row, 0.05)) return;
-  if (!read(profile_.shift, 0.05)) return;
+  if (profile_.rigid) {
+    V3 angle;
+    if (!read(angle, 0.08) || !read(profile_.shift, 0.085)) return;
+    profile_.correction = ToQuat(FromRotVec(angle));
+    if (profile_.zones) {
+      if (!read(profile_.bottom,.080) || norm(profile_.shift+profile_.bottom)>.10 ||
+          !read(profile_.up,1.001) || norm(profile_.up)<.999 || !read(profile_.band,16)) return;
+      if (profile_.band.y!=.70 || profile_.band.z!=1.10) return;
+    }
+  } else {
+    for (auto &row : profile_.slope) if (!read(row, 0.05)) return;
+    if (!read(profile_.shift, 0.05)) return;
+  }
   for (auto &base : profile_.bases) if (!read(base, 15)) return;
-  for (int i = 0; i < 3; ++i)
-    if (norm(profile_.bases[i] - profile_.bases[(i + 1) % 3]) < 0.2) return;
+  for (int i = 0; i < bases; ++i)
+    for (int j = 0; j < i; ++j)
+      if (norm(profile_.bases[i] - profile_.bases[j]) < 0.2) return;
   // Optional per-device residuals, in the same frame and units as the profile.
   std::string serial;
   while (input >> serial) {
@@ -234,46 +280,134 @@ void SteamVrHost::AddRoom(const std::string &text, int slot) {
     if (serial.rfind("LHR-", 0) != 0 || !read(delta, 0.04) || profile_.lower.size() >= 16) return;
     profile_.lower.push_back({serial, delta});
   }
-  rooms_.push_back(std::move(profile_));
+  rooms_.push_back(std::make_shared<const RoomProfile>(std::move(profile_)));
+}
+
+bool SteamVrHost::Matches(const RoomProfile &room, const StationSnapshot &snapshot, bool retained) {
+  if (snapshot.stations.size() != room.bases.size()) return false;
+  if (room.slot) {
+    for (const auto &id : room.hands) {
+      bool found = false;
+      for (uint32_t i = 0; i < Devices::kMax; ++i)
+        if (devices_.kind(i) == DeviceKind::Tracked && devices_.info(i).serial == id) { found = true; break; }
+      if (!found) return false;
+    }
+  }
+  int stable = 0;
+  double worst = 0;
+  for (size_t i = 0; i < room.bases.size(); ++i) {
+    double nearest = 1;
+    for (const auto &station : snapshot.stations)
+      if (!room.slot || station.serial == room.ids[i])
+        nearest = std::min(nearest, norm(station.p - room.bases[i]));
+    if (nearest <= 0.025) ++stable;
+    worst = std::max(worst, nearest);
+  }
+  return worst < (retained ? 0.060 : 0.040) ||
+         (room.bases.size() >= 3 && stable + 1 == (int)room.bases.size() && worst <= 0.10);
+}
+
+void SteamVrHost::LiveRequest(double now, const std::string &text, const StationSnapshot &snapshot, Room &best) {
+  std::istringstream cmd(text);
+  std::string action, id, tick;
+  const int slot = best ? best->slot : -1;
+  if (!(cmd >> action >> id >> tick) || id.size()!=32 ||
+      id.find_first_not_of("0123456789abcdef")!=std::string::npos) {
+    sampling_.store(false);
+    live_id_.clear();
+    live_result_.clear();
+    return;
+  }
+  if (action=="begin" && id!=live_id_) {
+    original_slot_=slot;
+    live_id_=id;
+    live_result_="ready";
+    live_tick_=tick;
+    live_until_=now+8;
+  }
+  if (id!=live_id_ || (live_result_!="ready" && live_result_!="capture")) return;
+  if (now>live_until_) {
+    sampling_.store(false);
+    live_result_="expired";
+    return;
+  }
+  if (action=="sample" && tick!=live_tick_) {
+    live_tick_=tick;
+    live_until_=now+8;
+    live_result_="capture";
+    sampling_.store(true);
+  }
+  if (action!="apply" || live_result_!="capture") return;
+  // A commit is accepted once, in the same live session, only for the
+  // selected room or a previously empty numbered slot.
+  live_result_="rejected";
+  int target=0;
+  std::istringstream number(tick);
+  if (!(number>>target) || target<1 || target>32 || slot!=original_slot_ ||
+      (slot>0 && target!=slot) || snapshot.stations.empty() || text.size()>16384) return;
+  const auto pos=probe_.find_last_of("/\\");
+  const auto dest=probe_.substr(0,pos+1)+"pico-room-"+std::to_string(target)+".txt";
+  if (slot<=0 && FileExists(dest)) return;
+  auto split=text.find('\n');
+  if (split==std::string::npos) return;
+  const auto body=text.substr(split+1);
+  const auto count=rooms_.size();
+  AddRoom(body,target);
+  if (rooms_.size()==count) return;
+  auto replacement=rooms_.back();
+  rooms_.pop_back();
+  if (!Matches(*replacement,snapshot,false)) return;
+  if (!WriteFileAtomic(dest,body)) { live_result_="write_failed"; return; }
+  auto it=std::find_if(rooms_.begin(),rooms_.end(),[target](const Room &r){return r->slot==target;});
+  if (it!=rooms_.end()) *it=replacement;
+  else rooms_.push_back(replacement);
+  best=replacement;
+  live_result_="applied";
 }
 
 void SteamVrHost::Apply(const Transform &x, bool hide_unplaced) {
-  const auto *old = current_.load();
-  const RoomProfile *best = nullptr;
+  const auto old = std::atomic_load(&current_);
+  Room best;
   StationSnapshot snapshot;
   const double now = runtime_.Now();
   const bool check = !probe_.empty() && now >= next_probe_;
-  if (check) next_probe_ = now + 0.5;
-  const bool probe = check && FileExists(probe_ + ".request");
-  if (x.active && (!rooms_.empty() || probe) && stations_.Snapshot(devices_, snapshot)) {
-    for (const auto &room : rooms_) {
-      if (room.slot) {
-        int found = 0;
-        for (const auto &id : room.hands)
-          for (uint32_t i = 0; i < Devices::kMax; ++i)
-            if (devices_.kind(i) == DeviceKind::Tracked && devices_.info(i).serial == id) { ++found; break; }
-        if (found != 2) continue;
+  if (check) {
+    next_probe_ = now + 0.5;
+    if (!mode_file_.empty() && !sampling_.load()) {
+      std::string mode;
+      const bool read=ReadFile(mode_file_,mode);
+      if (read || !FileExists(mode_file_)) {
+        const bool automatic=mode!="manual";
+        if (automatic_.exchange(automatic)!=automatic)
+          Emit("pico.automatic",{FBool("active",automatic)});
       }
-      int stable = 0;
-      double worst = 0;
-      for (int i = 0; i < 3; ++i) {
-        double nearest = 1;
-        for (const auto &station : snapshot.stations)
-          if (!room.slot || station.serial == room.ids[i])
-            nearest = std::min(nearest, norm(station.p - room.bases[i]));
-        if (nearest <= 0.025) ++stable;
-        worst = std::max(worst, nearest);
-      }
-      if (worst < (old == &room ? 0.060 : 0.040) ||
-          (snapshot.stations.size() == 3 && stable == 2 && worst <= 0.10)) best = &room;
     }
   }
-  if (current_.exchange(best) != best)
-    Emit("pico.room_profile", {FBool("active", best != nullptr)});
+  const bool automatic=automatic_.load();
+  const bool probe = check && !automatic && FileExists(probe_ + ".request");
+  if (!automatic && x.active && (!rooms_.empty() || probe)) {
+    // Use the same geometry for solving, room matching and live calibration.
+    if (filtered_.geometry_filtered) snapshot=filtered_;
+    else stations_.Snapshot(devices_,snapshot);
+    for (const auto &room : rooms_)
+      if (Matches(*room,snapshot,old==room)) best=room;
+  }
+  if (check) {
+    std::string text;
+    if (!probe || ReadFile(probe_+".request",text) || now>live_until_)
+      LiveRequest(now,text,snapshot,best);
+  }
+  if (old!=best) {
+    std::atomic_store(&current_, best);
+    Emit("pico.room_profile", {FBool("active", best!=nullptr)});
+  }
+  if (check && live_result_!="capture") sampling_.store(false);
   if (probe) {
     std::ostringstream out;
     out.precision(12);
-    out << x.active << ' ' << (best ? best->slot : -1) << ' ' << pico_height_profile_ << '\n';
+    out << x.active << ' ' << (best ? best->slot : -1) << ' ' << pico_height_profile_;
+    if (!live_id_.empty()) out << " live " << live_id_ << ' ' << live_result_;
+    out << '\n';
     auto row = [&](V3 a) { out << a.x << ' ' << a.y << ' ' << a.z << '\n'; };
     row(x.t);
     for (V3 axis : {V3{1,0,0},V3{0,1,0},V3{0,0,1}}) row(Rotate(x.q, axis));
@@ -400,6 +534,13 @@ HostStats SteamVrHost::Stats() {
   HostStats s;
   s.section = "tap";
   s.flags.push_back({"installed", tap_.installed()});
+  if (anchor_collect_.load()) {
+    s.flags.push_back({"hand_active", paired_.load()>=0});
+    s.flags.push_back({"hand_recent", recent_.load()});
+    s.numbers.push_back({"hand_device", (double)paired_.load()});
+    s.numbers.push_back({"hand_median_mm", residual_.load()});
+    s.numbers.push_back({"hand_lead_ms", lead_.load()*1000});
+  }
   s.numbers.push_back({"calls", (double)tap_.calls()});
   s.numbers.push_back({"hmd_poses", (double)hmd_poses_.load(std::memory_order_relaxed)});
   s.numbers.push_back({"lighthouse_poses", (double)lighthouse_poses_.load(std::memory_order_relaxed)});
@@ -434,9 +575,19 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
       V3 p;
       Quat q;
       RawPose(pose, &p, &q);
+      if (anchor_collect_.load() && pose.deviceIsConnected && pose.result==vr::TrackingResult_Running_OK)
+        AnchorPose(-2,runtime_.Now(),p,q);
       if (Finite(p)) sink->OnHeadPose(runtime_.Now() + pose.poseTimeOffset, q, p);
     }
     return false;
+  }
+  if (kind==DeviceKind::Other && anchor_collect_.load() && pose.poseIsValid && pose.deviceIsConnected &&
+      pose.result==vr::TrackingResult_Running_OK && devices_.info(device).device_class==vr::TrackedDeviceClass_Controller &&
+      (devices_.info(device).serial=="PICO_RIGHT" || devices_.info(device).serial=="PICO_CONTROLLER_RIGHT")) {
+    V3 p;
+    Quat q;
+    RawPose(pose,&p,&q);
+    AnchorPose(-1,runtime_.Now(),p,q);
   }
   if (kind != DeviceKind::Station && kind != DeviceKind::Tracked) return false;
   lighthouse_poses_.fetch_add(1, std::memory_order_relaxed);
@@ -457,6 +608,9 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
     Quat q;
     RawPose(pose, &p, &q);
     double now = runtime_.Now();
+    if (anchor_collect_.load() && pose.deviceIsConnected &&
+        devices_.info(device).device_class==vr::TrackedDeviceClass_GenericTracker)
+      AnchorPose((int)device,now,p,q);
     if (capture_.load(std::memory_order_relaxed)) pose_at_[device].store(now, std::memory_order_relaxed);
     if (Finite(p)) sink->OnDevicePose((int)device, now + pose.poseTimeOffset, p, q);
   }
@@ -466,7 +620,15 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
   if (v.x.active) {
     // PICO Connect predicts its controllers ahead of Lighthouse. Keep the
     // original measurements for the solver and advance only tracker output.
-    if (kind == DeviceKind::Tracked && pose.poseIsValid && pose.deviceIsConnected &&
+    if (automatic_.load() && kind==DeviceKind::Tracked && pose.poseIsValid && pose.deviceIsConnected &&
+        pose.result==vr::TrackingResult_Running_OK && devices_.info(device).device_class==vr::TrackedDeviceClass_GenericTracker) {
+      const double speed=norm(FromVr(pose.vecVelocity));
+      if (speed>0 && std::isfinite(speed)) {
+        const double dt=std::min(lead_.load(),.06/speed);
+        for (int i=0;i<3;++i) pose.vecPosition[i]+=dt*pose.vecVelocity[i];
+      }
+    }
+    if (!automatic_.load() && kind == DeviceKind::Tracked && pose.poseIsValid && pose.deviceIsConnected &&
         pose.result == vr::TrackingResult_Running_OK &&
         devices_.info(device).device_class == vr::TrackedDeviceClass_GenericTracker) {
       const int head = devices_.hmd_index();
@@ -480,17 +642,38 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
           const double dt = std::min(lead_seconds, max_shift_m / speed);
           for (int i = 0; i < 3; ++i) pose.vecPosition[i] += pose.vecVelocity[i] * dt;
         }
-        if (const auto *selected = current_.load()) {
+        if (sampling_.load()) {
+          // Keep the normal latency compensation, but measure without the old room correction.
+        } else if (auto selected = std::atomic_load(&current_)) {
           const auto &profile_ = *selected;
           V3 position;
           Quat orientation;
           RawPose(pose, &position, &orientation);
           V3 relative = position - profile_.center;
           V3 shift = profile_.shift;
-          for (int i = 0; i < 3; ++i) shift += profile_.slope[i] * relative[i];
+          if (profile_.rigid) {
+            shift += Rotate(profile_.correction, relative) - relative;
+            if (profile_.zones) {
+              const auto &band=profile_.band;
+              const double h=dot(profile_.up,position)+band.x;
+              const double u=std::clamp((band.z-h)/(band.z-band.y),0.0,1.0);
+              shift+=profile_.bottom*(u*u*(3.0-2.0*u));
+            }
+          } else {
+            for (int i = 0; i < 3; ++i) shift += profile_.slope[i] * relative[i];
+          }
+          const double limit = profile_.rigid ? 0.120 : 0.035;
           const double length = norm(shift);
-          if (length > 0.035) shift = shift * (0.035 / length);
-          if (Finite(shift)) v.x.t += Rotate(v.x.q, shift);
+          if (length > limit) shift = shift * (limit / length);
+          if (Finite(shift)) {
+            if (profile_.rigid) {
+              // Rotate the tracking frame about the fitted center, not the driver origin.
+              v.x.t += Rotate(v.x.q, position + shift - Rotate(profile_.correction, position));
+              v.x.q = v.x.q * profile_.correction;
+            } else {
+              v.x.t += Rotate(v.x.q, shift);
+            }
+          }
           for (const auto &trim : profile_.lower) {
             if (trim.serial != devices_.info(device).serial) continue;
             const double height = (Rotate(v.x.q, position) + v.x.t).y;
@@ -524,7 +707,12 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
     first_unplaced_.compare_exchange_strong(since, now, std::memory_order_relaxed);
     since = first_unplaced_.load(std::memory_order_relaxed);
   }
-  if (now - since > kHideFor) return false;
+  if (now - since > kHideFor) {
+    const int head=devices_.hmd_index();
+    if (!automatic_.load() || head<0 || devices_.info(head).serial!="PICO_HMD") return false;
+    // Never publish raw Lighthouse coordinates as headset-space tracker poses
+    // when the user has asked to hide unaligned devices.
+  }
   pose.poseIsValid = false;
   pose.result = vr::TrackingResult_Running_OutOfRange;
   hidden_.fetch_add(1, std::memory_order_relaxed);

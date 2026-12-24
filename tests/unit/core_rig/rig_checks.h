@@ -49,6 +49,7 @@ inline void CheckSameRig(const CameraRig &a, const CameraRig &b) {
 
 inline void CheckSameTraits(const RigTraits &a, const RigTraits &b) {
   CHECK(a.exact_time == b.exact_time);
+  CHECK(a.pxr_camera == b.pxr_camera);
   CHECK(a.dim_dots == b.dim_dots);
   CHECK(a.blob_px_max == b.blob_px_max);
   REQUIRE(a.grid_periods_s.size() == b.grid_periods_s.size());
@@ -65,6 +66,9 @@ inline void CheckLhsyncRoundTrip(const CameraRig &rig, const RigTraits &traits) 
   CheckSameRig(rig, back);
   CheckSameTraits(traits, tb);
   CHECK(WriteLhsyncRig(back, tb) == text);
+  tb.pxr_camera=true;
+  REQUIRE(ParseRig(WriteLhsyncRig(rig,tb),back,tb,&err));
+  CHECK(tb.pxr_camera);
 }
 
 // Project then Unproject over the image area; the unit ray comes back within 1e-9.

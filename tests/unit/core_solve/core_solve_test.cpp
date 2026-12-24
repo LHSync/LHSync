@@ -73,6 +73,36 @@ bool Acquires(Solver &s, const Room &room, double t0) {
 
 }  // namespace
 
+TEST_CASE("PICO 0.5.1 cold start recovers a tilted three station room using four dim cameras") {
+  Room room;
+  Events ev;
+  Solver s(ev.Fn(),1,{});
+  s.SetDimDots(true);
+  s.SetPicoJoint(true);
+  room.Place(s);
+  V3 pivot=room.S[0];
+  const M3 tilt=ToM3(Quat{std::cos(.75/kDeg),std::sin(.75/kDeg),0,0});
+  for(int n=0;n<1200;++n){
+    double t=n/30.;
+    V3 head{.45*std::cos(t*.7),1.6+.1*std::sin(t*1.3),.45*std::sin(t*.7)};
+    for(int k=0;k<3;++k) {
+      V3 p=pivot+tilt*(room.S[k]-pivot);
+      V3 d=Ry(room.truth.yaw)*p+room.truth.t-head;
+      int cam=(n+k)%4;
+      if(cam==3 && n%5==1)d.y+=.10;
+      s.Add(t,head,d*(1/norm(d)),t,cam,false,1e-5);
+    }
+    if(n%30==29)s.Step(t);
+  }
+  REQUIRE(s.has_x());
+  Solver::LevelR lv;
+  REQUIRE(s.Level(pivot,lv,true));
+  CHECK(lv.validation.cameras==4);
+  CHECK(lv.validation.samples>=18);
+  CHECK(lv.validation.after<lv.validation.before);
+  CHECK(RotDeg(lv.tilt*T(tilt))<.2);
+}
+
 TEST_CASE("solver: acquisition on three stations") {
   Room room;
   Events ev;

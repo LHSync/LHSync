@@ -111,6 +111,7 @@ struct Service::Impl : HostPoseSink, EventSink {
   double next_hmd = 0, next_status = 0, next_gravity = 0, next_devices = 0, next_host_start = 0;
   bool host_started = false, app_started = false;
   uint64_t sessions_seen = 0;
+  bool anchor_paused = false;
   std::string driver;
   std::map<std::string, std::string> serial_of;  // station device id -> serial
   StatusInput last_status;
@@ -374,6 +375,7 @@ struct Service::Impl : HostPoseSink, EventSink {
 
     if (ls.sessions != sessions_seen && ls.hello) {
       sessions_seen = ls.sessions;
+      host.ResetAnchor();
       LoadModules();
       recorder.SetMeta(now, MetaJson(ls));
       if (settings.record_sessions && !recorder.recording()) StartRecording(nullptr);
@@ -403,8 +405,9 @@ struct Service::Impl : HostPoseSink, EventSink {
     Relay(now, mode, ls);
     if (sessions_seen > 0) {
       if (host_started) Stations(now);
-      Transform x = engine->Tick(now);
+      Transform x = engine->Tick(now, host_started && host.SamplingRoom(), host_started && host.AutomaticRoom());
       if (!settings.enabled) x = Transform();
+      if (host_started) x = host.RefineRoom(x, settings.enabled && linked, anchor_paused);
       relay->SetTransform(x);
       if (host_started) host.Apply(x, settings.hide_unplaced && ls.state == LinkState::Connected);
       if (host_started && now >= next_devices) {
@@ -718,11 +721,14 @@ struct Service::Impl : HostPoseSink, EventSink {
       ok = on_field(&on);
       if (ok) {
         engine->SetPaused(on);
+        anchor_paused=on;
         Emit("alignment.paused", {FBool("on", on)});
       }
     } else if (c.cmd == "realign") {
+      host.ResetAnchor();
       engine->Realign();
     } else if (c.cmd == "reset_room") {
+      host.ResetAnchor();
       engine->ResetRoom();
     } else if (c.cmd == "record") {
       bool on = false;

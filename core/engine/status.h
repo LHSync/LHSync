@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "core/math/vec.h"
+#include "core/solve/pico_quality.h"
 #include "core/room/station_snapshot.h"
 
 namespace lhsync {
@@ -62,6 +63,7 @@ struct EngineStatus {
   double yaw_deg = 0;      // reference frame to headset space
   V3 t;                    // m
   double median_deg = -1;  // median angular error of the sightings in use; < 0 without an alignment
+  PicoQuality quality;
   int sightings = 0;       // sightings in use
   double since_s = -1;     // s since the alignment was locked, or since the search started when none is
   double settling_cm = 0;  // cm the applied transform is behind the alignment (slew)

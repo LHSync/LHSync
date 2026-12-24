@@ -28,7 +28,7 @@ bool Solver::Level(V3 pivot, LevelR &out, bool confirm_pico) {
   std::vector<std::string> keys;
   std::vector<V3> stations, axes;
   Stations(keys, stations, axes);
-  if (stations.size() != 3) return false;
+  if (stations.size() < 3 || stations.size() > 4) return false;
   Rays rays = Thin(GetRays(std::max(seen_ - 150.0, since_)));
   if (rays.size() < 60) return false;
   std::vector<X4> hypotheses;
@@ -41,8 +41,10 @@ bool Solver::Level(V3 pivot, LevelR &out, bool confirm_pico) {
   std::vector<size_t> order(hypotheses.size());
   std::iota(order.begin(), order.end(), 0);
   auto score = [&](size_t i) {
-    const int *c = &support[i * 3];
-    return 3 * std::min({c[0], c[1], c[2]}) + (c[0] + c[1] + c[2] - std::max({c[0], c[1], c[2]}));
+    const int *c = &support[i * stations.size()];
+    const int *end = c + stations.size();
+    return (int)stations.size() * *std::min_element(c, end) +
+           std::accumulate(c, end, 0) - *std::max_element(c, end);
   };
   std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return score(a) > score(b); });
   std::vector<X4> tried{x_};
@@ -53,7 +55,8 @@ bool Solver::Level(V3 pivot, LevelR &out, bool confirm_pico) {
       continue;
     tried.push_back(h);
     LevelR fit;
-    if (LevelFrom(pivot, fit, true, h) && (!found || fit.med < out.med)) {
+    if (LevelFrom(pivot, fit, true, h) && (!found || (pico_joint_ ?
+        fit.validation.after < out.validation.after : fit.med < out.med))) {
       out = fit;
       found = true;
     }
@@ -68,9 +71,17 @@ bool Solver::LevelFrom(V3 pivot, LevelR &out, bool confirm_pico, const X4 &seed)
   Stations(keys, S0, Z0);
   if ((int)S0.size() < LEVEL_STATIONS) return false;
   const double now = seen_;
-  const double window = confirm_pico ? 150.0 : WIN;
+  const bool joint=confirm_pico && pico_joint_ && S0.size()==3;
+  const double window = joint ? 60.0 : confirm_pico ? 150.0 : WIN;
   const double dim_gate = confirm_pico ? 6.0 : DimGate();
   Rays r = GetRays(std::max(now - window, since_));
+  Rays check;
+  if(joint) {
+    Rays train;
+    PicoSplit(r,train,check);
+    if(train.size()<60 || check.size()<18)return false;
+    r=std::move(train);
+  }
   X4 x = seed;
   M3 L;
   std::vector<V3> S(S0.size()), Z(Z0.size());
@@ -102,9 +113,14 @@ bool Solver::LevelFrom(V3 pivot, LevelR &out, bool confirm_pico, const X4 &seed)
     if (a < INLIER) in.push_back(a);
   }
   if (held < LEVEL_STATIONS || in.empty()) return false;
-  if (confirm_pico && (held != (int)S.size() || S.size() != 3)) return false;
+  if (confirm_pico && (held != (int)S.size() || S.size() > 4)) return false;
   double med = Median(in);
   if (med > LEVEL_MED) return false;
+  if(joint) {
+    std::vector<V3> old,oldZ;
+    Predict(x_,S0,Z0,old,oldZ);
+    if(!out.validation.Check(check,old,P))return false;
+  }
   std::vector<V3> ts;  // the tilt step of each time slice, rotation vector (rad)
   double t0 = r.T.front(), t1 = r.T.back();
   for (int q = 0; q < LEVEL_SLICES; q++) {

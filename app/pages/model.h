@@ -62,6 +62,13 @@ struct StatusModel {
 
   bool has_alignment = false, locked = false, paused = false;
   double yaw_deg = kNone, median_deg = kNone, sightings = kNone, since_s = kNone, settling_cm = kNone;
+  struct Errors {
+    int count=0, outside=0;
+    double med=kNone,p90=kNone;
+  };
+  Errors quality;
+  int quality_rays=0;
+  std::vector<Errors> camera_quality;
   std::vector<double> t_m;  // offset, m
 
   double pose_delay_ms = kNone;
@@ -71,6 +78,8 @@ struct StatusModel {
   double tilt_deg = kNone, level_sd_deg = kNone;
 
   bool has_tap = false, tap_installed = false;
+  bool hand_active = false, hand_recent = false;
+  double hand_median_mm = -1;
   double tap_calls = kNone, tap_hmd_poses = kNone, tap_lighthouse_poses = kNone, tap_moved = kNone,
          tap_ns_per_call = kNone;
 
@@ -145,6 +154,12 @@ struct PageModel {
   Report report = Report::None;
   std::string report_file;  // Saved: the zip file's name
   SetupModel setup;
+  struct PicoTools {
+    bool automatic = true;
+    bool enabled = false, busy = false, failed = false;
+    std::string action, message;
+    int progress = 0;
+  } pico;
 
   static constexpr size_t kMaxEvents = 12;
 

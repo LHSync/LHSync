@@ -21,6 +21,7 @@ struct Command {
     OpenLog,
     OpenDownloadPage,
     OpenModulesFolder,
+    PicoAction,         // arg: local PICO helper action
     // Setup.
     SetupInstall,       // arg: "install", "update" or "reinstall"
     SetupChooseDevice,  // id: adb serial

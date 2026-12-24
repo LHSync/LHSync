@@ -273,7 +273,10 @@ StepStat Solver::Step(double /*now*/) {
           break;
         }
       }
-      FitR f = Fit(x_, S, Z, r, now, GATE, has_anchor_ ? &anchor_ : nullptr, nullptr, DimGate());
+      // Include displaced dim station candidates with a robust loss. Keep
+      // INLIER unchanged for reporting and for the lock certificate.
+      double gate=pico_joint_ && S.size()==3 && starved_ ? 1.35 : DimGate();
+      FitR f = Fit(x_, S, Z, r, now, GATE, has_anchor_ ? &anchor_ : nullptr, nullptr, gate);
       if (f.ok) {
         x_ = f.x;
         if (f.cond || !has_anchor_) { anchor_ = f.x; has_anchor_ = true; }

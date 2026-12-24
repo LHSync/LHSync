@@ -8,7 +8,8 @@
 namespace lhsync {
 namespace platform {
 
-std::string AppInstanceName() { return "LHSync-app"; }
+// Separate from the upstream app while evaluating the PICO build.
+std::string AppInstanceName() { return "LHSync-PICO-04-app"; }
 
 struct SingleInstance::Impl {
   HANDLE mutex = nullptr;

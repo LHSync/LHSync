@@ -8,8 +8,8 @@
 
 namespace lhsync {
 
-void PoseTiming::Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr) {
-  rec_.push_back({tg, od, dd, hg, cam, bright, (float)sr});
+void PoseTiming::Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr, bool gyro_fast) {
+  rec_.push_back({tg, od, dd, hg, cam, bright, (float)sr,gyro_fast});
   while (!rec_.empty() && (rec_.front().tg < tg - 120 || rec_.size() > 20000)) rec_.pop_front();
 }
 

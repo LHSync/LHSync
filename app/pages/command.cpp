@@ -26,6 +26,7 @@ const Name kNames[] = {
     {Command::OpenLog, "open_log"},
     {Command::OpenDownloadPage, "open_download_page"},
     {Command::OpenModulesFolder, "open_modules_folder"},
+    {Command::PicoAction, "pico"},
     {Command::SetupInstall, "setup_install"},
     {Command::SetupChooseDevice, "setup_choose_device"},
     {Command::SetupSshInstall, "setup_ssh_install"},
@@ -102,6 +103,7 @@ bool CommandFromAction(const std::string &action, Command &out) {
       case Command::SetupSshInstall:
         c.id = arg;
         break;
+      case Command::PicoAction:
       case Command::SetupInstall:
         c.arg = arg;
         break;
@@ -128,6 +130,7 @@ std::string ActionOf(const Command &c) {
     case Command::SetupChooseDevice:
     case Command::SetupSshInstall:
       return a + ":" + c.id;
+    case Command::PicoAction:
     case Command::SetupInstall:
       return a + ":" + c.arg;
     default:

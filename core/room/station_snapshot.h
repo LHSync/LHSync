@@ -31,6 +31,7 @@ struct StationSnapshot {
   uint64_t epoch = 0;   // changes when stations moved
   bool level = false;   // the source measured which way is down (Valve's driver does)
   std::string room;     // room id; "" when the source has none
+  bool geometry_filtered = false;  // already stabilized by the host
 };
 
 }  // namespace lhsync

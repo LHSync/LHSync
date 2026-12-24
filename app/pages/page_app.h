@@ -11,11 +11,12 @@
 namespace lhsync {
 namespace pages {
 
-enum Tab { kTabStatus = 0, kTabDetails = 1, kTabSettings = 2, kTabModules = 3, kTabCount = 4 };
+enum Tab { kTabStatus = 0, kTabDetails = 1, kTabSettings = 2, kTabModules = 3, kTabCalibrate = 4, kTabCount = 5 };
 
 struct UiState {
   int tab = kTabStatus;
-  float scroll[kTabCount] = {0, 0, 0, 0};
+  float scroll[kTabCount] = {};
+  std::string pico_mode = "both";
   bool stations_open = true;
   bool events_open = false;
   bool headset_open = false;   // Settings: headset choice
@@ -55,6 +56,8 @@ float BuildStatusPage(PageContext &c);
 float BuildDetailsPage(PageContext &c);
 float BuildSettingsPage(PageContext &c);
 float BuildModulesPage(PageContext &c);
+float BuildPicoPage(PageContext &c, bool calibration);
+void PicoDialog(const UiState &ui, ui::Canvas &measure, ui::Scene &scene, float height);
 
 enum class Key { Left, Right, Home, End, Backspace, Delete, Enter, Escape };
 enum class Cursor { Arrow, Hand, IBeam };

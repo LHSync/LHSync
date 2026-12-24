@@ -19,6 +19,9 @@
 #include "core/math/vec.h"
 #include "core/engine/constants.h"
 #include "core/engine/headset_state.h"
+#include "core/engine/pico_level.h"
+#include "core/engine/pico_space.h"
+#include "core/engine/pico_gyro.h"
 #include "core/engine/transform.h"
 #include "core/link/camera_frame.h"
 #include "core/rig/rig.h"
@@ -59,6 +62,7 @@ class EngineCore {
   // Link thread.
   bool SetCalibration(const std::string &json, std::string *err);
   void OnCameraFrame(double pc, const CameraFrame &frame);  // F lines of the headset part
+  void OnGyro(double pc,double hs,double speed);
   void OnPing(double pc_send, double pc_recv, double hs) { std::lock_guard<std::mutex> g(net_); clock_.AddPing(pc_send, pc_recv, hs); }
   void HeadsetReset();  // a new connection: the clock and the frame grid start over
   // Pose threads.
@@ -71,12 +75,13 @@ class EngineCore {
   void SetStationsRaw(const std::map<std::string, std::pair<V3, M3>> &raw, bool room = false);
   void SetChannels(const std::map<std::string, int> &ch);
   // The station source's origin name and room id (written to room.json), settled flag and epoch.
-  void SetSourceInfo(const std::string &origin, const std::string &room, bool settled, uint64_t epoch) {
+  void SetSourceInfo(const std::string &origin, const std::string &room, bool settled, uint64_t epoch, bool filtered=false) {
     settled_ = settled;
     std::lock_guard<std::mutex> g(raw_m_);
     origin_raw_ = origin;
     room_id_raw_ = room;
     epoch_raw_ = epoch;
+    filtered_raw_ = filtered;
   }
   void SetStreamer(const std::string &system);
   // The headset of this session (device id of its serial, model): state.json is kept per headset.
@@ -94,12 +99,15 @@ class EngineCore {
     gravity_on_ = on;
   }
   void SetPaused(bool p) { paused_ = p; }
+  void HoldCameraLevel(double now) { pico_level_.Capture(now); }
+  void SetAutomaticRoom(bool on) { automatic_room_=on; }
   // Drops the sightings, the alignment, the applied transform, the kept height and the headset's saved alignment.
   void Realign();
   // Realign, and drops the stations, the reference frame, its level and the measured station places; deletes room.json.
   void ResetRoom();
   // Status.
   struct Status {
+    PicoQuality quality;
     bool has_x = false, locked = false, cond = false, timing_learned = false;
     X4 x{};
     double med = -1, pose_delay = 0, rtt = 0, cam_fps = 0, spot_rate = 0, sight_rate = 0, lag_cm = 0, locked_for = -1;
@@ -182,6 +190,7 @@ class EngineCore {
   bool pico_confirmed_ = false;
   RoomFile pico_reference_;
   bool pico_holding_ = false;
+  bool filtered_raw_ = false;
   bool gravity_on_ = false;  // the gravity filter's level is applied (SetGravity)
   std::string origin_raw_ = "runtime", room_id_raw_;
   uint64_t epoch_raw_ = 0, epoch_ = 0;  // the source's epoch: as set, and as Tick last saw it
@@ -199,6 +208,21 @@ class EngineCore {
   X4 applied_{};
   double last_step_ = 0, last_save_ = 0, last_timing_ = 0, last_level_ = 0, lock_time_ = -1;
   double level_read_ = -1e9;  // time of LevelStep's last reading
+  PicoLevelGuard pico_level_;
+  PicoSpace pico_space_;
+  std::atomic<bool> automatic_room_{false};
+  bool auto_fit_ok_ = false;
+  PicoGyro gyro_;  // under net_
+  struct AuditRay { double t; V3 o,d; int cam; };
+  std::deque<AuditRay> audit_;  // under net_, also during pauses in motion
+  PicoQuality quality_;
+  double quality_log_=-1e9;
+  double gyro_log_=-1e9;
+  int gyro_frames_=0, gyro_blocked_=0;
+  bool AutomaticPico() const {
+    return automatic_room_ && pico_camera_ && origin_=="openhouse" &&
+           (placed_.size()==3 || placed_.size()==4);
+  }
   bool level_far_ = false;    // LevelStep's last reading lay over kLevelJump from the level; level_far_tilt_: its tilt
   M3 level_far_tilt_;
   double split_said_ = -1e18;  // time of the last timing.unsure event

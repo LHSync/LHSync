@@ -47,6 +47,11 @@ class ServiceHost : public AppHost {
 
  private:
   void UpdateSetupActive();
+  void PicoCommand(const std::string &action);
+  bool PollPico();
+  int64_t pico_pid_ = 0;
+  std::string pico_job_, pico_last_;
+  double pico_poll_ = 0;
   void StartUpdateCheck();
   bool Open(const std::string &path) const;
 

@@ -7,6 +7,7 @@
 
 #include "app/pages/page_app.h"
 #include "app/pages/samples.h"
+#include "app/pages/strings.h"
 #include "core/util/strings.h"
 #include "ui/offscreen.h"
 #include "ui/theme.h"
@@ -28,6 +29,7 @@ int RenderPreview(const std::string &folder, const std::string &app_version) {
   }
   int written = 0, failed = 0;
   for (pages::Sample &s : pages::PreviewSamples(app_version)) {
+    pages::russian = s.name.find("pico_ru_") == 0;
     pages::PageApp app;
     app.ui = s.ui;
     app.page_h = (float)h;
@@ -43,6 +45,7 @@ int RenderPreview(const std::string &folder, const std::string &app_version) {
     std::printf("%s\n", path.c_str());
     written++;
   }
+  pages::russian = false;
   std::printf("preview: %d files, %d failed\n", written, failed);
   return failed ? -1 : written;
 }

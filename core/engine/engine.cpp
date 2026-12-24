@@ -119,6 +119,10 @@ bool Engine::SetRig(const std::string &payload, std::string *error) {
   return true;
 }
 
+void Engine::OnGyro(double pc_recv,double hs,double speed) {
+  impl_->core->OnGyro(pc_recv,hs,speed);
+}
+
 void Engine::OnCameraFrame(double pc_recv, const CameraFrame &frame) {
   pc_recv = StampTime(pc_recv);
   impl_->Seen(pc_recv);
@@ -187,7 +191,8 @@ void Engine::SetStations(const StationSnapshot &stations) {
   std::string text = impl_->Recording() ? StationsLine(stations) : std::string();
   impl_->core->SetStationsRaw(raw, stations.held);
   impl_->core->SetChannels(channels);
-  impl_->core->SetSourceInfo(StationOriginName(stations.origin), stations.room, stations.settled, stations.epoch);
+  impl_->core->SetSourceInfo(StationOriginName(stations.origin), stations.room, stations.settled, stations.epoch,
+                             stations.geometry_filtered);
   bool changed;
   {
     std::lock_guard<std::mutex> g(impl_->snap_m);
@@ -208,8 +213,10 @@ void Engine::SetGravity(bool on, const M3 &tilt) {
   impl_->core->SetGravity(on, tilt);
 }
 
-Transform Engine::Tick(double now) {
+Transform Engine::Tick(double now, bool sampling_room, bool automatic_room) {
   impl_->Seen(now);
+  impl_->core->SetAutomaticRoom(automatic_room);
+  if (sampling_room) impl_->core->HoldCameraLevel(now);
   if (impl_->Recording()) impl_->Record(now, TickLine(now));
   Transform x = impl_->core->Tick(now);
   std::lock_guard<std::mutex> g(impl_->st_m);
@@ -293,6 +300,7 @@ EngineStatus Engine::GetStatus(double now) {
   s.yaw_deg = st.x[0] * kDeg;
   s.t = V3{st.x[1], st.x[2], st.x[3]};
   s.median_deg = st.has_x ? st.med : -1;
+  s.quality=st.quality;
   s.sightings = st.n;
   s.settling_cm = st.lag_cm;
   s.pose_delay_ms = st.pose_delay * 1000;
@@ -358,6 +366,7 @@ void EngineCore::Retime(double old_e, double new_e) {
   std::vector<char> B;
   std::vector<float> A;
   for (auto &r : rec) {
+    if (r.gyro_fast) continue;
     double t = r.tg - new_e, w;
     M3 R;
     V3 p;
@@ -462,6 +471,8 @@ void EngineCore::ClearAlignment() {
     last_st_ = StepStat();
   }
   pico_confirmed_ = false;
+  pico_level_ = {};
+  pico_space_ = {};
   have_applied_ = false;
   applied_ = X4{};
   lock_time_ = -1;
@@ -593,36 +604,57 @@ bool EngineCore::GravityFrame(M3 &C, M3 &turn, std::string &key) {
 
 // The camera level.
 void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
-  const bool confirm_pico = pico_camera_ && raw.size() == 3;
+  // Two stations retain the upstream alignment path, without a camera tilt fit.
+  const bool confirm_pico = pico_camera_ && (raw.size() == 3 || raw.size() == 4);
   if (gravity_on_) return;
+  const bool stable_pico = confirm_pico && pico_confirmed_ && sfile_.level_n > 0;
+  const bool joint=AutomaticPico() && raw.size()==3;
+  if(joint && (!settled_ || paused_))return;
+  if (!stable_pico) pico_level_.pending_since = -1;
+  if (stable_pico && (pico_level_.Holding(now) || now - level_read_ < (joint?15.:kLevelEvery))) return;
   if (!sfile_.loaded || frame_.ok() != 1 || !solver_.has_x() || now - lock_time_ < kLevelSettle) return;
   if (!(BodyDist(solver_.x()) < kLevelBody)) return;
   // A pair can fit a wrong yaw very tightly. Give a previously measured
   // room time to reacquire the third station before estimating tilt again.
-  if (confirm_pico && sfile_.level_n >= 3 && (pico_confirmed_ || now - lock_time_ < 90.0)) return;
+  if (!joint && confirm_pico && sfile_.level_n >= 3 && (pico_confirmed_ || now - lock_time_ < 90.0)) return;
   Solver::LevelR lv;
   if (!solver_.Level(sfile_.anchor_p, lv, confirm_pico)) return;
-  if (lv.sd * kDeg > kLevelSd) return;  // the time slices disagree
+  if (lv.sd * kDeg > (joint && lv.validation.worst<.5 ? .25 : kLevelSd)) return;
+  if(joint) {
+    if(lv.validation.samples<18 || lv.validation.cameras<2 || lv.stations!=3)return;
+    emit_("pico.level_check",{FInt("samples",lv.validation.samples),FInt("cameras",lv.validation.cameras),
+          FNum("before_deg",lv.validation.before,3),FNum("after_deg",lv.validation.after,3),
+          FNum("worst_station_deg",lv.validation.worst,3),FNum("sd_deg",lv.sd*kDeg,3)});
+  }
   double step = RotDeg(lv.tilt);
   if (RotDeg(lv.tilt * sfile_.level) > (frame_.room() ? kLevelMaxHeld : kMaxRot)) return;  // over the limit of a level
-  bool moved = sfile_.level_n > 0 && step > kLevelJump;
+  if (stable_pico && !pico_level_.Confirm(lv.tilt, now)) {
+    emit_("level.pending", {FNum("reading_deg", step, 3)});
+    return;
+  }
+  bool moved = !stable_pico && sfile_.level_n > 0 && step > kLevelJump;
   if (moved && (!level_far_ || RotDeg(lv.tilt * T(level_far_tilt_)) > kLevelJump / 2)) {
     level_far_ = true;  // the next reading decides
     level_far_tilt_ = lv.tilt;
     return;
   }
   level_far_ = false;
-  if (!moved && (!confirm_pico || pico_confirmed_) && sfile_.level_n > 0 && now - level_read_ < kLevelEvery) return;  // a restart is taken at once
+  if (!moved && (!confirm_pico || pico_confirmed_) && sfile_.level_n > 0 && now - level_read_ < (joint?15.:kLevelEvery)) return;
   level_read_ = now;
   int n = moved ? 0 : std::min(sfile_.level_n, kLevelMemory - 1);
   double share = confirm_pico && !pico_confirmed_ ? 1.0 : 1.0 / (n + 1);
+  const double nominal = share;
+  if (stable_pico) share = joint ? PicoLevelGuard::JointShare(step,lv.validation.before-lv.validation.after,
+                  lv.validation.worst,nominal) : PicoLevelGuard::Share(step, nominal);
   Quat q = ToQuat(lv.tilt);  // the reading's share of its turn, about the same axis
   double half = std::atan2(std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z), q.w), s = std::sin(half * share);
   double k = half > 1e-12 ? s / std::sin(half) : share;
   M3 part = ToM3(Quat{std::cos(half * share), q.x * k, q.y * k, q.z * k});
   M3 L = part * sfile_.level;
   sfile_.level = L;
-  sfile_.level_n = n + 1;
+  // A clipped reading must not be counted as convergence (three readings
+  // freeze the level and allow it to be reused in the next session).
+  sfile_.level_n = share < nominal ? n : n + 1;
   SaveRoom();
   frame_.Update(raw);
   for (auto &kv : placed_) {
@@ -937,6 +969,27 @@ static bool TwoFit(bool has_x, const StepStat &st) {
 
 Transform EngineCore::Tick(double now) {
   Transform out = TickStep(now);
+  if (!AutomaticPico() || !out.active) {
+    pico_space_={};
+  } else if (!pico_space_.shown.active) {
+    V3 center;
+    for (const auto &p : placed_) center+=p.second.first;
+    pico_space_.pivot=center*(1.0/placed_.size());
+    pico_space_.shown=pico_space_.target=out;
+    pico_space_.last_tick=now;
+    pico_space_.last_fit=last_step_;
+    emit_("pico.space_lock",{FInt("stations",(int)placed_.size())});
+  } else if (paused_) {
+    out=pico_space_.shown;
+    pico_space_.count=0;
+    pico_space_.target=out;
+  } else {
+    if (pico_space_.Observe(out,last_step_,auto_fit_ok_ && settled_)) {
+      emit_("pico.space_update",{FNum("moved_mm",norm(pico_space_.At(pico_space_.target)-
+           pico_space_.At(pico_space_.shown))*1000,1),FNum("turn_deg",QuatDeg(pico_space_.target.q,pico_space_.shown.q),3)});
+    }
+    out=pico_space_.Advance(now);
+  }
   if (digest_) DigestTick(now, out);
   return out;
 }
@@ -950,6 +1003,8 @@ void EngineCore::DropBefore(double t) {
   }
   std::lock_guard<std::mutex> g(net_);
   timing_.DropBefore(t + pose_delay_);
+  audit_.clear();
+  gyro_={};
 }
 
 // A jump between two poses under kBrkJumpGap apart: the head stayed, the headset space moved by J = pose_b *
@@ -986,6 +1041,7 @@ Transform EngineCore::TickStep(double now) {
     emit_("head.source", {FStr("source", src == 2 ? "headset_clock" : "host")});
   }
   if (int b = poses_.brk_id(); b != brk_seen_) {
+    pico_space_={};  // The actual headset coordinate frame may have changed.
     PoseBreak pb = poses_.last_break();
     if (pb.gap_s < kBrkJumpGap && CarryJump(pb)) brk_seen_ = b;
   }
@@ -1004,7 +1060,7 @@ Transform EngineCore::TickStep(double now) {
     }
     std::map<std::string, std::pair<V3, M3>> raw;
     std::map<std::string, int> chans;
-    bool room;
+    bool room, filtered;
     uint64_t epoch;
     {
       std::lock_guard<std::mutex> g(raw_m_);
@@ -1014,13 +1070,15 @@ Transform EngineCore::TickStep(double now) {
       origin_ = origin_raw_;
       room_id_ = room_id_raw_;
       epoch = epoch_raw_;
+      filtered = filtered_raw_;
     }
     // A single re-estimated base does not redefine an otherwise stable room.
     // Compare against a fixed survey, never against the previous incremental update.
     bool hold = false;
     const auto &survey = pico_reference_;
-    if (pico_camera_ && room && survey.loaded && origin_ == "openhouse" && survey.origin == origin_ &&
-        !room_id_.empty() && room_id_ == survey.room && raw.size() == 3 && survey.ref.size() == 3 &&
+    if (!filtered && pico_camera_ && room && survey.loaded && origin_ == "openhouse" && survey.origin == origin_ &&
+        !room_id_.empty() && room_id_ == survey.room && (raw.size() == 3 || raw.size() == 4) &&
+        survey.ref.size() == raw.size() &&
         sfile_.loaded && sfile_.room == room_id_ && sfile_.level_n >= 3) {
       int stable = 0;
       auto changed = raw.end();
@@ -1032,7 +1090,7 @@ Transform EngineCore::TickStep(double now) {
         if (distance <= 0.025 && angle <= 1.5) ++stable;
         else if (distance <= 0.10 && angle <= 4.0) changed = it;
       }
-      if (stable == 2 && changed != raw.end()) {
+      if (stable + 1 == (int)raw.size() && changed != raw.end()) {
         changed->second = survey.ref.at(changed->first);
         hold = true;
       }
@@ -1151,14 +1209,82 @@ Transform EngineCore::TickStep(double now) {
         emit_("align.seed_rejected", {FStr("reason", "fewer_than_2_saved")});
       }
     }
-    if (have_applied_) solver_.SetShown(applied_);
+    if (AutomaticPico() && pico_space_.shown.active) {
+      // The drift meter must compare observations with the published pose,
+      // not with a provisional fit that the user never saw.
+      M3 C; V3 tc;
+      frame_.Rotation(C,tc);
+      const auto &shown=pico_space_.shown;
+      const M3 yaw=ToM3(shown.q)*T(C);
+      const double angle=std::atan2(yaw.m[0][2]-yaw.m[2][0],yaw.m[0][0]+yaw.m[2][2]);
+      solver_.SetShown({angle,shown.t-Ry(angle)*tc});
+    } else if (have_applied_) solver_.SetShown(applied_);
+    const bool joint=AutomaticPico() && raw.size()==3;
+    solver_.SetPicoJoint(joint);
+    // Report residuals against the common transform currently being shown,
+    // independently of the narrow gate and of the training subset.
+    quality_={};
+    if(joint && pico_space_.shown.active && settled_) {
+      Rays audit;
+      {
+        std::lock_guard<std::mutex> g(net_);
+        for(const auto &a:audit_)if(now-a.t<10.) {
+          audit.T.push_back(a.t);audit.O.push_back(a.o);audit.D.push_back(a.d);audit.C.push_back(a.cam);
+        }
+      }
+      std::vector<V3> points;
+      for(const auto &kv:raw)
+        points.push_back(ToM3(pico_space_.shown.q)*kv.second.first+pico_space_.shown.t);
+      quality_=PicoQuality::Evaluate(audit,points);
+      if(now-quality_log_>=10 && quality_.rays>0) {
+        quality_log_=now;
+        const auto &q=quality_.total;
+        std::vector<Field> fields{FInt("rays",quality_.rays),FInt("candidates",q.count),
+          FInt("outside_half_deg",q.rejected),FNum("median_deg",q.median,3),FNum("p90_deg",q.p90,3)};
+        for(int i=0;i<4;i++) {
+          auto &c=quality_.cameras[i];
+          static const char *names[][3]={{"cam0_n","cam0_med","cam0_out"},{"cam1_n","cam1_med","cam1_out"},
+                                         {"cam2_n","cam2_med","cam2_out"},{"cam3_n","cam3_med","cam3_out"}};
+          fields.push_back(FInt(names[i][0],c.count));
+          fields.push_back(FNum(names[i][1],c.median,3));
+          fields.push_back(FInt(names[i][2],c.rejected));
+        }
+        emit_("pico.quality",std::move(fields));
+      }
+    }
     StepStat st = solver_.Step(now);
     bool reset = solver_.resets() != resets_seen_;
     if (reset) {
       resets_seen_ = solver_.resets();
-      lock_time_ = now;
-      pico_confirmed_ = false;
+      // A local re-fit in an unchanged room is not a new floor survey.
+      // A real room change already dropped confirmation in the epoch check.
+      bool local=false;
+      if (AutomaticPico() && pico_confirmed_ && !broke && pico_space_.shown.active && solver_.has_x()) {
+        M3 C; V3 tc;
+        frame_.Rotation(C,tc);
+        const auto x=solver_.x();
+        const auto R=Ry(x.yaw);
+        const Transform fit{true,ToQuat(R*C),R*tc+x.t};
+        local=pico_space_.Near(fit,pico_space_.shown,.25,7.);
+      }
+      if (!local) {
+        lock_time_ = now;
+        pico_confirmed_ = false;
+        pico_space_={};
+      } else {
+        emit_("pico.local_refit",{});
+      }
     }
+    int fresh=0;
+    bool recent=false;
+    for (const auto &p : st.last) {
+      auto n=st.per.find(p.first);
+      if (n!=st.per.end() && n->second>=kLockInliers && now-p.second<8.) {
+        ++fresh;
+        if (now-p.second<1.6) recent=true;
+      }
+    }
+    auto_fit_ok_=!reset && !broke && !st.jump && st.cond && st.has_med && st.med<=.35 && recent && fresh>=2;
     // Locked: two stations have 10 fitting sightings.
     {
       int best = 0;
@@ -1170,8 +1296,8 @@ Transform EngineCore::TickStep(double now) {
       std::lock_guard<std::mutex> g(st_m_);
       last_st_ = st;
     }
-    if (pico_camera_ && locked_ && raw.size() == 3 && sfile_.level_n >= 3 && !pico_confirmed_ &&
-        st.has_med && st.med <= LEVEL_MED && st.per.size() == 3 && st.cond &&
+    if (!joint && pico_camera_ && locked_ && (raw.size() == 3 || raw.size() == 4) && sfile_.level_n >= 3 && !pico_confirmed_ &&
+        st.has_med && st.med <= LEVEL_MED && st.per.size() == raw.size() && st.cond &&
         std::all_of(st.per.begin(), st.per.end(), [](const auto &entry) { return entry.second >= 2 * kLockInliers; })) {
       pico_confirmed_ = true;
       emit_("level.restored", {FNum("level_deg", RotDeg(sfile_.level), 2), FNum("median_deg", st.med, 3)});
@@ -1261,10 +1387,11 @@ Transform EngineCore::TickStep(double now) {
         double e = timing_learned_ ? cur + std::min(1.0, 2.0 * std::min(sp.nl, sp.nr) / kTimingFullN) * (best - cur)
                                    : best;
         e = std::max(kPoseDelayMin, std::min(kPoseDelayMax, e));
-        pose_delay_ = e;
-        if (std::fabs(e - cur) > 1e-4) {
+        {
           std::lock_guard<std::mutex> g(net_);
-          Retime(cur, e);
+          pose_delay_ = e;
+          gyro_.AnchorOptics();
+          if (std::fabs(e - cur) > 1e-4) Retime(cur, e);
         }
         bool first = !timing_learned_;
         timing_learned_ = true;
@@ -1287,7 +1414,7 @@ Transform EngineCore::TickStep(double now) {
         }
       }
     }
-    if (now - last_level_ >= kLevelStepEvery) {
+    if (now - last_level_ >= (joint ? 5. : kLevelStepEvery)) {
       last_level_ = now;
       LevelStep(raw, now);
     }
@@ -1303,9 +1430,10 @@ Transform EngineCore::TickStep(double now) {
   }
   // Slew toward the alignment, faster while the head turns or walks (kSlew*); a correction over kJumpApply applies at once.
   Transform out;
-  if (!solver_.has_x() || (pico_camera_ && placed_.size() == 3 && !pico_confirmed_)) return out;
+  if (!solver_.has_x() || (pico_camera_ && (placed_.size() == 3 || placed_.size() == 4) && !pico_confirmed_)) return out;
   X4 x = solver_.x();
   if (!have_applied_) { applied_ = x; have_applied_ = true; }
+  else if (AutomaticPico() && !paused_) applied_=x;  // Slew the full transform in Tick instead.
   else if (!paused_) {
     V3 h{0, 1.5, 0};
     double th, w = 0, v = 0;
@@ -1385,7 +1513,8 @@ EngineCore::Status EngineCore::GetStatus(double now) {
   s.cond = st.cond;
   s.n = st.n;
   s.med = st.has_med ? st.med : -1;
-  s.locked = s.has_x && locked_ && (!pico_camera_ || placed_.size() != 3 || pico_confirmed_);
+  s.quality=quality_;
+  s.locked = s.has_x && locked_ && (!pico_camera_ || (placed_.size() != 3 && placed_.size() != 4) || pico_confirmed_);
   s.locked_for = lock_time_ >= 0 ? now - lock_time_ : -1;
   if (s.has_x && have_applied_) {
     V3 hp{0, 1.5, 0};

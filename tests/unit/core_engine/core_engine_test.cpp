@@ -7,6 +7,11 @@
 #include <vector>
 
 #include "core/engine/engine.h"
+#include "core/engine/pico_level.h"
+#include "core/engine/pico_space.h"
+#include "core/engine/pico_gyro.h"
+#include "core/link/protocol.h"
+#include "core/math/quat.h"
 #include "core/engine/probe.h"
 #include "core/engine/record_lines.h"
 #include "core/engine/recorder.h"
@@ -19,6 +24,143 @@ using namespace lhsync;
 namespace fs = std::filesystem;
 
 namespace {
+
+TEST_CASE("PICO quality counts weak rays outside the old inlier set and keeps unseen cameras empty") {
+  std::vector<V3> p={{0,0,-2},{2,0,0},{-2,0,0}};
+  Rays r;
+  for(double a:{.1,.2,1.4,1.6,20.}) {
+    r.T.push_back(a);r.C.push_back(a<1?0:1);r.O.push_back({});
+    r.D.push_back({std::sin(a/kDeg),0,-std::cos(a/kDeg)});
+  }
+  auto q=PicoQuality::Evaluate(r,p);
+  CHECK(q.rays==5);
+  CHECK(q.total.count==4);
+  CHECK(q.total.rejected==2);
+  CHECK(q.total.median==doctest::Approx(.8));
+  CHECK(q.total.p90==doctest::Approx(1.6));
+  CHECK(q.cameras[1].rejected==2);
+  CHECK(q.cameras[2].median<0);
+  CHECK(q.bases[0].count==4);
+}
+
+TEST_CASE("PICO independent validation needs three bases and multiple cameras") {
+  const std::vector<V3> real={{0,1,-2},{2,1,0},{-2,1,0}};
+  auto wrong=real;
+  wrong[1].z=.08;
+  Rays r,train,test;
+  for(int j=0;j<90;++j)for(int i=0;i<3;++i) {
+    r.T.push_back(j*.1);r.G.push_back(j*.1);r.O.push_back({});r.C.push_back(i);
+    r.D.push_back(real[i]*(1/norm(real[i])));r.B.push_back(0);r.A.push_back(0);
+  }
+  PicoSplit(r,train,test);
+  CHECK(train.size()+test.size()==r.size());
+  for(double t:test.G) CHECK(std::find(train.G.begin(),train.G.end(),t)==train.G.end());
+  PicoValidation v;
+  REQUIRE(v.Check(test,wrong,real));
+  CHECK(v.after<v.before);
+  CHECK_FALSE(v.Check(test,real,wrong));
+  auto missing=real; missing.pop_back();
+  CHECK_FALSE(v.Check(test,real,missing));
+  for(int &c:test.C)c=0;
+  CHECK_FALSE(v.Check(test,wrong,real));
+  CHECK(PicoLevelGuard::JointShare(3.,.4,.3,.5)*3.==doctest::Approx(1.25));
+  CHECK(PicoLevelGuard::JointShare(3.,.01,.3,.5)*3.==doctest::Approx(.1));
+}
+
+TEST_CASE("PICO gyro wire format, missing data and stale readings") {
+  double t,w;
+  CHECK(KindOf("G 1245000 62000")==LineKind::Gyro);
+  REQUIRE(ParseGyro("G 1245000 62000",t,w));
+  CHECK(t==1.245);
+  CHECK(w==62);
+  CHECK_FALSE(ParseGyro("G -1 0",t,w));
+  CHECK_FALSE(ParseGyro("G 1 2000001",t,w));
+  CHECK_FALSE(ParseGyro("G 1 2 extra",t,w));
+  PicoGyro g;
+  CHECK_FALSE(g.Speed(1,w));
+  CHECK(g.Add(1,70));
+  CHECK_FALSE(g.Add(.99,12));
+  CHECK_FALSE(g.Add(1.01,NAN));
+  CHECK(g.Add(1.005,80));
+  REQUIRE(g.Speed(1.0025,w));
+  CHECK(w==doctest::Approx(75));
+  CHECK_FALSE(g.Speed(1.04,w));
+  CHECK(g.Add(1.2,0));
+  CHECK_FALSE(g.Speed(1,w));
+}
+
+TEST_CASE("PICO gyro tracks changes in prediction without adding the optical delay twice") {
+  struct History {
+    double lead=.030;
+    double SpeedAt(double t) const {return 60+30*std::sin(7*t)+20*std::cos(12*t);}
+    bool Speed(double t,double &w,double span) const {w=SpeedAt(t+lead-span*.5);return true;}
+  } h;
+  PicoGyro g,still;
+  for(int j=0;j<=800;j++){
+    g.Add(j*.005,h.SpeedAt(j*.005));
+    still.Add(j*.005,0);
+  }
+  CHECK(still.Estimate(4,h));
+  CHECK_FALSE(still.valid);
+  CHECK(g.Estimate(4,h));
+  REQUIRE(g.valid);
+  CHECK(g.lead==doctest::Approx(.030));
+  CHECK(g.Correction(4)==0);
+  h.lead=.040;
+  for(int j=801;j<=1000;j++)g.Add(j*.005,h.SpeedAt(j*.005));
+  CHECK(g.Estimate(5,h));
+  REQUIRE(g.valid);
+  CHECK(g.Correction(5)==doctest::Approx(.001));
+  CHECK(g.Correction(5.1)==0);
+  g.AnchorOptics();
+  CHECK(g.Correction(5)==0);
+}
+
+TEST_CASE("PICO automatic frame ignores weak fits, reversals and transient yaw changes") {
+  PicoSpace room;
+  room.pivot={1,1,-2};
+  room.shown=room.target=Transform{true,Quat{},V3{}};
+  room.last_tick=0;
+  const auto shifted=Transform{true,ToQuat(FromRotVec({0,1.2/kDeg,0})),{.04,.01,.03}};
+  for (int i=1;i<=12;++i) {
+    CHECK_FALSE(room.Observe(i%2 ? shifted : room.shown,i,true));
+    room.Advance(i);
+    CHECK(QuatDeg(room.shown.q,Quat{})==doctest::Approx(0.));
+    CHECK(norm(room.shown.t)==doctest::Approx(0.));
+  }
+  CHECK_FALSE(room.Observe(shifted,13,false));
+  CHECK_FALSE(room.Observe(shifted,14,true));
+  CHECK_FALSE(room.Observe(shifted,14,true));
+  CHECK_FALSE(room.Observe(shifted,15,true));
+  CHECK(room.Observe(shifted,16,true));
+  V3 before=room.At(room.shown);
+  const auto out=room.Advance(16.05);
+  CHECK(QuatDeg(out.q,Quat{})>0);
+  CHECK(QuatDeg(out.q,Quat{})<=.030001);
+  CHECK(norm(room.At(out)-before)<=.001501);
+  room.Observe(shifted,17,false);
+  CHECK(norm(room.Advance(17).t-out.t)<1e-10);
+}
+
+TEST_CASE("PICO level holds during capture, confirms persistent changes and caps each correction") {
+  PicoLevelGuard guard;
+  M3 jump = FromRotVec({1.08 / kDeg, 0, 0});
+  M3 opposite = T(jump);
+  CHECK_FALSE(guard.Confirm(jump, 10));
+  guard.Capture(20);
+  guard.Capture(79);
+  CHECK_FALSE(guard.Confirm(M3{}, 108));
+  CHECK_FALSE(guard.Confirm(jump, 109));
+  CHECK_FALSE(guard.Confirm(jump, 119));
+  CHECK_FALSE(guard.Confirm(opposite, 139));
+  CHECK_FALSE(guard.Confirm(jump, 149));
+  CHECK(guard.Confirm(jump, 179));
+  CHECK(1.08 * guard.Share(1.08, .5) == doctest::Approx(.10));
+  CHECK(guard.Share(.032, .5) == doctest::Approx(.5));
+  CHECK(guard.Confirm(M3{}, 185));
+  CHECK_FALSE(guard.Confirm(jump, 200));
+  CHECK_FALSE(guard.Confirm(jump, 300));
+}
 
 struct Sink : EventSink {
   std::vector<std::string> lines;

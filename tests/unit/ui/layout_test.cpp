@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "app/pages/samples.h"
+#include "app/pages/strings.h"
 #include "ui/theme.h"
 #include "ui_test_util.h"
 
@@ -414,6 +415,7 @@ TEST_CASE("modules: a long reason is readable: on its own line, its end shown, c
                            "LHSync-quest.zip' to '/data/local/tmp/lhsync-module.zip': " + reason;
   PageModel failed, ssh;
   for (auto &s : lhsync::pages::PreviewSamples("2.0.0")) {
+    lhsync::pages::russian = s.name.find("pico_ru_") == 0;
     if (s.name == "modules_failed") failed = s.model;
     if (s.name == "modules_no_headset") ssh = s.model;
   }
@@ -470,7 +472,7 @@ TEST_CASE("every preview sample renders without a missing string") {
   // 15 states x 3 tabs, 8 message bars and one with several, dialog, headset open, monado, events, stations closed, 3
   // states of the controller relay row, the 2 reasons without a service and the one under Monado, the report row after
   // a save, 17 states of the Modules tab.
-  CHECK(names.size() == 45 + 9 + 5 + 3 + 3 + 1 + 17);
+  CHECK(names.size() == 45 + 9 + 5 + 3 + 3 + 1 + 17 + 2 * lhsync::pages::kTabCount);
 }
 
 namespace {

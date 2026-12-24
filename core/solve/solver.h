@@ -21,6 +21,7 @@
 #include "core/solve/alignment.h"
 #include "core/solve/constants.h"
 #include "core/solve/rays.h"
+#include "core/solve/pico_quality.h"
 #include "core/util/event.h"
 
 namespace lhsync {
@@ -53,7 +54,11 @@ class Solver {
 
  public:
   // Tilt about the pivot, then x; sd: standard error of the tilt from LEVEL_SLICES time slices of the sightings (rad).
-  struct LevelR { X4 x{}; M3 tilt; int stations = 0; double med = 0, sd = 0; };
+  struct LevelR {
+    X4 x{}; M3 tilt; int stations = 0; double med = 0, sd = 0;
+    PicoValidation validation;
+  };
+  void SetPicoJoint(bool on) { pico_joint_=on; }
   // A tilt about one horizontal axis (rad), the spread of its time slices (rad), the sightings' median miss (deg).
   struct AxisR { double theta = 0, sd = 0, med = 0; int slices = 0; };
 
@@ -130,6 +135,7 @@ class Solver {
 
  private:
   bool LevelFrom(V3 pivot, LevelR &out, bool confirm_pico, const X4 &seed);
+  bool pico_joint_=false;  // solver thread only
   struct FitR { bool ok = false; X4 x{}; int n = 0; bool cond = false; M3 tilt; double theta = 0; };
 
   mutable std::mutex m_;

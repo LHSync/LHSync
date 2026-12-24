@@ -19,7 +19,8 @@ extern const char kDiscoveryRequest[];  // "QLHS?"
 extern const char kLinkProduct[];       // "QuestLHSync", the product token of the hello line
 extern const char kUpdateRequest[];     // "R update": the PC asks a part whose hello says update=1 to update itself
 
-enum class LineKind { Unknown, Hello, Calibration, Frame, Ping, Pong, Text, Info, Warning, Error, Relay, RelayNonce };
+enum class LineKind { Unknown, Hello, Calibration, Frame, Ping, Pong, Text, Info, Warning, Error, Relay, RelayNonce, Gyro };
+bool ParseGyro(const std::string &line, double &hs, double &speed);
 
 // Kind of a session line by its first character and the space after it.
 LineKind KindOf(const std::string &line);

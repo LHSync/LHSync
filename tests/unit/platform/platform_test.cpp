@@ -383,7 +383,7 @@ TEST_CASE("single instance") {
   SingleInstance third;
   CHECK(third.Acquire(name, nullptr, &err));
 #ifdef _WIN32
-  CHECK(AppInstanceName() == "LHSync-app");
+  CHECK(AppInstanceName() == "LHSync-PICO-04-app");
 #else
   CHECK(AppInstanceName() == "lhsync-app-" + std::to_string((unsigned long)getuid()));
 #endif

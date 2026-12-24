@@ -89,6 +89,7 @@ bool Parse(const JVal &root, CameraRig &rig, RigTraits &traits, std::string *err
   if (const JVal *h = root.get("headset")) {
     if (IsStr(h->get("model"))) rig.model = h->get("model")->s;
     if (IsStr(h->get("codename"))) rig.codename = h->get("codename")->s;
+    traits.pxr_camera = IsStr(h->get("camera_api")) && h->get("camera_api")->s == "pxr";
   }
   if (const JVal *fr = root.get("frames")) {
     if (const JVal *time = fr->get("time")) {
@@ -128,7 +129,9 @@ const RigParser kRigLhsync = {"lhsync_rig", Accepts, Parse};
 std::string WriteLhsyncRig(const CameraRig &rig, const RigTraits &traits) {
   JsonWriter w;
   w.BeginObject().Key("kind").Str("lhsync_rig").Key("version").Int(1);
-  w.Key("headset").BeginObject().Key("model").Str(rig.model).Key("codename").Str(rig.codename).EndObject();
+  w.Key("headset").BeginObject().Key("model").Str(rig.model).Key("codename").Str(rig.codename);
+  if (traits.pxr_camera) w.Key("camera_api").Str("pxr");
+  w.EndObject();
   w.Key("frames").BeginObject().Key("time").Str(traits.exact_time ? "exposure" : "detection");
   w.Key("periods_s").BeginArray();
   for (double p : traits.grid_periods_s) w.Num(p);

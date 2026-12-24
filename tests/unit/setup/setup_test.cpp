@@ -240,6 +240,27 @@ const char *kReply = "QLHS 1 1WMHH000000001 47280 Quest_Pro capturing part=2.0.0
 
 }  // namespace
 
+TEST_CASE("PICO: installation shows USB model without a running VR service") {
+  for (std::string suffix:{""," Pro"," Ultra"}) {
+    pages::PageModel m;
+    m.pico.enabled=true;
+    std::string name="PICO 4"+suffix;
+    std::string usb=name;
+    std::replace(usb.begin(),usb.end(),' ','_');
+    m.setup.devices.push_back({"no-serial-in-ui",usb,"",true});
+    pages::PageApp app;
+    app.ShowTab(pages::kTabModules);
+    ui::RecordingCanvas rc([](const std::string &t, ui::Type){return 6.0f*(float)t.size();});
+    app.Draw(rc,m,0.0);
+    bool found=false;
+    for (auto &op:rc.ops()) if(op.kind==ui::DrawOp::Text) {
+      if(op.text.find(name)!=std::string::npos) found=true;
+      CHECK(op.text.find("no-serial-in-ui")==std::string::npos);
+    }
+    CHECK(found);
+  }
+}
+
 TEST_CASE("no adb") {
   Env env("no_device.adbscript");
   SetupRunner::Options o = Opts(env, FreePort(), FreePort());

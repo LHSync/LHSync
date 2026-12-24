@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <filesystem>
 #include <string>
 
 #include "app/args.h"
@@ -106,7 +107,15 @@ struct WindowRules {
   }
 };
 
-ServiceHost::Options HostOptions() { return AppHostOptions(setup::FindPayloadRoot(platform::ExecutableDir())); }
+ServiceHost::Options HostOptions() {
+  auto o=AppHostOptions(setup::FindPayloadRoot(platform::ExecutableDir()));
+  const auto dir=std::filesystem::u8path(platform::ExecutableDir());
+  const auto adb=dir.parent_path().parent_path().parent_path()/"Headset"/"adb.exe";
+  std::error_code ec;
+  o.setup.pico_detection=true;
+  o.setup.adb_exe=std::filesystem::is_regular_file(adb,ec)?adb.u8string():"";
+  return o;
+}
 
 }  // namespace
 
@@ -162,6 +171,7 @@ int main(int argc, char **argv) {
   }
 
   ServiceHost host(HostOptions());
+  host.Model().pico.enabled = true;
   rules.host = &host;
   rules.service = &host;
   rules.server = a.mode == "server";

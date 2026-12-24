@@ -40,6 +40,9 @@ StateView StateOf(const PageModel &m) {
                           : code == "acquiring_frozen" ? Num(s.head_s, 0)
                                                        : spots},
                     {"x", Num(s.median_deg, 2)}});
+  if (code=="aligned" && s.quality.count>0)
+    v.line=Fmt(Bi("Медиана %.2f°  ·  за 0,5° %.0f%%","Median %.2f°  ·  over 0.5° %.0f%%"),
+               s.quality.med,100.*s.quality.outside/s.quality.count);
   if (code == "aligned") v.icon = StateIcon::Success;
   else if (code == "searching" || code == "connecting" || code == "settling" || code.compare(0, 9, "acquiring") == 0)
     v.icon = StateIcon::Progress;
@@ -55,8 +58,18 @@ namespace {
 
 void BuildHeader(const PageModel &m, const UiState &ui, Canvas &measure, Scene &scene) {
   scene.Add<Label>(Scene::Fixed, measure, kMargin, kTitleBaseline, Str("app.title"), Type::Title, kText);
-  scene.Add<Label>(Scene::Fixed, measure, kContentRight, kTitleBaseline, m.app_version, Type::Caption, kTextTertiary,
+  scene.Add<Label>(Scene::Fixed, measure, m.pico.enabled ? 925.f : kContentRight, kTitleBaseline, m.pico.enabled ? "PICO  •  0.2.0 Gyro" : m.app_version, Type::Caption, kTextTertiary,
                    Align::Right);
+  if (m.pico.enabled) {
+    scene.Add<Button>(Scene::Fixed, Rect{958, 36, 131, kButtonHeight}, "Русский", russian ? Button::Accent : Button::OnPage, "cmd:pico:ru");
+    scene.Add<Button>(Scene::Fixed, Rect{1097, 36, 127, kButtonHeight}, "English", !russian ? Button::Accent : Button::OnPage, "cmd:pico:en");
+    static constexpr float xs[kTabCount] = {56, 161, 303, 457, 612};
+    scene.Add<Tabs>(Scene::Fixed, measure,
+                    std::vector<std::string>{Bi("Статус","Status"), Bi("Подробно","Details"), Bi("Настройки","Settings"),
+                                             Bi("Установка","Install"), Bi("Калибровка","Calibrate")},
+                    xs, kTabBaseline, ui.tab, "tab");
+    return;
+  }
   scene.Add<Tabs>(Scene::Fixed, measure,
                   std::vector<std::string>{Str("tab.status"), Str("tab.details"), Str("tab.settings"),
                                            Str("tab.modules")},
@@ -64,7 +77,9 @@ void BuildHeader(const PageModel &m, const UiState &ui, Canvas &measure, Scene &
 }
 
 void BuildDialog(const PageModel &m, const UiState &ui, Canvas &measure, Scene &scene, float page_h) {
-  if (ui.dialog == "reset_room") {
+  if (StartsWith(ui.dialog, "pico:")) {
+    PicoDialog(ui, measure, scene, page_h);
+  } else if (ui.dialog == "reset_room") {
     scene.Add<Dialog>(Scene::Overlay, measure, kPageWidth, page_h, Str("dialog.reset_room.title"),
                       Str("dialog.reset_room.text"), Str("button.reset_room"), "cmd:reset_room",
                       Str("button.cancel"), "dialog:close");
@@ -106,7 +121,8 @@ Scene PageApp::Build(const PageModel &m, Canvas &measure) {
       case kTabStatus: bottom = BuildStatusPage(c); break;
       case kTabDetails: bottom = BuildDetailsPage(c); break;
       case kTabSettings: bottom = BuildSettingsPage(c); break;
-      default: bottom = BuildModulesPage(c); break;
+      case kTabCalibrate: bottom = BuildPicoPage(c, true); break;
+      default: bottom = m.pico.enabled ? BuildPicoPage(c, false) : BuildModulesPage(c); break;
     }
     BuildDialog(m, ui, measure, scene, page_h);
     scene.scroll.content_bottom = bottom;
@@ -251,6 +267,10 @@ std::vector<Command> PageApp::Activate(const std::string &a) {
     ui.headset_open = !ui.headset_open;
   } else if (a == "expand:devices") {
     ui.devices_open = !ui.devices_open;
+  } else if (StartsWith(a, "mode:")) {
+    ui.pico_mode = a.substr(5);
+  } else if (StartsWith(a, "pico:")) {
+    ui.dialog = a;
   } else if (a == "dialog:reset_room") {
     ui.dialog = "reset_room";
   } else if (a == "dialog:close") {

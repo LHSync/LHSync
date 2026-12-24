@@ -160,6 +160,21 @@ PageModel SampleModel(const std::string &state, const std::string &app_version) 
 
 std::vector<Sample> PreviewSamples(const std::string &app_version) {
   std::vector<Sample> out;
+  for (int tab : {kTabStatus, kTabDetails, kTabSettings, kTabModules, kTabCalibrate}) {
+    Sample s;
+    s.model = SampleModel("aligned", app_version);
+    s.model.pico.enabled = true;
+    s.model.status.stations_listed = 3;
+    s.model.status.lighthouse_driver = "openhouse";
+    s.model.status.headset_model = "PICO 4";
+    s.model.status.stations = {{"LHB-00000001",1,0,432,0,2.4},{"LHB-00000002",1,0,304,0,3.2},
+                               {"LHB-00000003",1,0,271,0,2.8}};
+    s.name = "pico_ru_" + std::to_string(tab);
+    s.ui.tab = tab;
+    out.push_back(s);
+    s.name = "pico_en_" + std::to_string(tab);
+    out.push_back(s);
+  }
   const char *tabs[] = {"status", "details", "settings"};
   for (const std::string &state : SampleStates()) {
     for (int t = 0; t < 3; t++) {

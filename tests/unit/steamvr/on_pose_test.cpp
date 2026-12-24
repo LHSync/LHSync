@@ -3,6 +3,8 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include <filesystem>
+#include "core/util/files.h"
 
 #include "hosts/steamvr/steamvr_host.h"
 #include "third_party/doctest/doctest.h"
@@ -371,6 +373,125 @@ TEST_CASE("steamvr host: warnings, stats, start and stop") {
   }
 }
 
+TEST_CASE("PICO right hand solves a delayed rigid mount before visibility, holds, rejects ambiguity and resets") {
+  for (const char *serial : {"PICO_RIGHT","PICO_CONTROLLER_RIGHT","PICO_CONTROLLER_LEFT"}) for (int scenario : {0,1,2,3}) {
+    Rig r(true);
+    r.props.Add(5,"streamer",vr::TrackedDeviceClass_Controller,serial);
+    r.props.Add(6,"lighthouse",vr::TrackedDeviceClass_GenericTracker,"LHR-00000004","Tracker");
+    r.devices.Scan();
+    r.Start();
+    const auto dir=std::filesystem::temp_directory_path()/("lhsync-hand-"+std::to_string(std::random_device{}()));
+    r.host.SetModeFile((dir/"mode").string());
+    r.host.SetProbe((dir/"probe").string());
+    StationSnapshot s;
+    s.origin=StationOrigin::OpenHouse;
+    s.room="room";
+    s.held=true;
+    for (int i=0;i<3;++i) s.stations.push_back({"b"+std::to_string(i),{double(i),2.,0.},M3{},0,Generation::V1});
+    r.host.Complete(s);
+    r.host.Apply({},true);
+    Transform x;
+    const M3 R=Ry(2.27)*FromRotVec({.048,0.,-.032});
+    const V3 t{1.,.04,-.6}, mount{.07,.15,.025};
+    auto position=[](double u){return V3{.42*std::sin(1.7*u),1.1+.36*std::cos(u),.3*std::cos(2*u)};};
+    auto rot=[](double u){return FromRotVec({.6*std::cos(u*2.7),.7*std::sin(1.5*u),.3*std::sin(2.2*u)});};
+    auto pose=[](V3 p,M3 m) {
+      auto v=MakePose();
+      auto q=ToQuat(m);
+      v.qRotation={q.w,q.x,q.y,q.z};
+      for (int i=0;i<3;++i) v.vecPosition[i]=p[i];
+      return v;
+    };
+    for (int i=0;i<=1200;++i) {
+      double u=i*.01;
+      r.runtime.now=1000+u;
+      if (i%5==0) {
+        r.host.Complete(s);
+        x=r.host.RefineRoom({},true,false);
+        r.host.Apply(x,true);
+      }
+      if (scenario==2) u=0;
+      auto a=pose(position(u),rot(u));
+      REQUIRE_FALSE(r.host.OnPose(5,a));
+      u-=.03;
+      V3 noise={.004*std::sin(43*u),.004*std::cos(71*u),.004*std::sin(58*u)};
+      auto b=pose(T(R)*(position(u)+rot(u)*mount-t+noise),T(R)*rot(u)*Ry(-1.3));
+      auto c=scenario==1?b:MakePose();
+      r.host.OnPose(2,c);
+      if (scenario!=3 && i%130>10) r.host.OnPose(6,b);
+    }
+    if (scenario!=0 || std::string(serial)=="PICO_CONTROLLER_LEFT") { CHECK_FALSE(x.active); continue; }
+    REQUIRE(x.active);
+    CHECK(QuatDeg(x.q,ToQuat(R))<.4);
+    CHECK(norm(x.t-t)<.012);
+    auto tracker=MakePose();
+    tracker.vecVelocity[0]=1.;
+    REQUIRE(r.host.OnPose(6,tracker));
+    CHECK(tracker.vecPosition[0]==doctest::Approx(.03));
+    auto lost=s;
+    lost.stations.pop_back();
+    r.host.Complete(lost);
+    CHECK(r.host.RefineRoom({},true,false).active);
+    r.host.Complete(s);
+    r.runtime.now+=20;
+    CHECK(r.host.RefineRoom({},true,false).active);
+    s.room="new";
+    r.host.Complete(s);
+    CHECK_FALSE(r.host.RefineRoom({},true,false).active);
+  }
+}
+
+TEST_CASE("PICO automatic mode applies the same transform to trackers and stations, independent of stored offsets") {
+  Rig r(true);
+  const auto dir=std::filesystem::temp_directory_path()/("lhsync-auto-"+std::to_string(std::random_device{}()));
+  REQUIRE(std::filesystem::create_directory(dir));
+  auto mode=(dir/"pico-room.mode").string();
+  r.host.SetModeFile(mode);
+  r.host.SetProbe((dir/"probe").string());
+  r.host.SetPicoHeightProfile(true);
+  r.host.AddRoom("PICO2 2 1 LHB-00000001 LHB-00000002 LHR-00000001 0 0 0  0 0 0  0 0 0  0 0 0  .035 0 0  0 0 0  1 0 0",1);
+  r.Start();
+  for (int id:{1,3}) {
+    auto base=MakePose();
+    base.vecPosition[0]=(id-1)/2;
+    r.host.OnPose(id,base);
+  }
+  Transform x{true,ToQuat(Ry(.7)),{1,.2,-.3}};
+  r.host.Apply(x,true);
+  CHECK(r.host.AutomaticRoom());
+  for (int id:{1,2}) {
+    auto p=MakePose();
+    p.vecVelocity[0]=1.7;
+    REQUIRE(r.host.OnPose(id,p));
+    CHECK(p.vecPosition[0]==0);
+    CHECK(p.vecWorldFromDriverTranslation[0]==doctest::Approx(1.));
+    CHECK(p.vecWorldFromDriverTranslation[1]==doctest::Approx(.2));
+    CHECK(p.qWorldFromDriverRotation.y==doctest::Approx(x.q.y));
+  }
+  r.host.Apply(Transform{},true);
+  auto t=MakePose();
+  r.host.OnPose(2,t);
+  r.runtime.now+=25;
+  t=MakePose();
+  r.host.OnPose(2,t);
+  CHECK_FALSE(t.poseIsValid);
+  REQUIRE(WriteFileAtomic(mode,"manual"));
+  r.host.Apply(x,true);
+  CHECK_FALSE(r.host.AutomaticRoom());
+  t=MakePose();
+  r.host.OnPose(2,t);
+  CHECK(t.vecWorldFromDriverTranslation[0]==doctest::Approx(1.+.035*std::cos(.7)));
+  REQUIRE(WriteFileAtomic(mode,"auto"));
+  r.runtime.now+=1;
+  r.host.Apply(x,true);
+  CHECK(r.host.AutomaticRoom());
+  t=MakePose();
+  r.host.OnPose(2,t);
+  CHECK(t.vecWorldFromDriverTranslation[0]==doctest::Approx(1.));
+  std::filesystem::remove(mode);
+  std::filesystem::remove(dir);
+}
+
 TEST_CASE("PICO 4: cap tracker motion prediction and leave stationary output unchanged") {
   Rig r(true);
   r.Start();
@@ -500,5 +621,183 @@ TEST_CASE("PICO saved profiles require matching station and tracker serials") {
     tracker.vecPosition[0] = pos;
     REQUIRE(r.host.OnPose(2, tracker));
     CHECK(tracker.vecWorldFromDriverTranslation[0] == doctest::Approx(std::min(0.035, pos * .01)));
+  }
+}
+
+TEST_CASE("OpenHouse geometry: one transient jump, steady relocation, missing station and frame change") {
+  StationSnapshot s;
+  s.origin=StationOrigin::OpenHouse;
+  s.room="room";
+  s.held=true;
+  for (int i=0;i<3;i++) {
+    StationPose p;
+    p.serial="LHB-"+std::to_string(i);
+    p.p.x=i;
+    p.generation=Generation::V1;
+    s.stations.push_back(p);
+  }
+  PicoGeometry g;
+  REQUIRE(g.Update(s,0,false));
+  auto moved=s;
+  moved.stations[2].p.x+=.0866;
+  std::swap(moved.stations[0],moved.stations[2]);
+  auto current=moved;
+  CHECK(g.Update(current,1,true));
+  CHECK(g.holding);
+  CHECK(current.stations[0].p.x==2.);
+  current=s;
+  current.stations[0].p.x=.01;
+  g.Update(current,2,true);
+  CHECK_FALSE(g.holding);
+  CHECK(current.stations[0].p.x==0.);
+  current=moved;
+  g.Update(current,3,true);
+  current=moved;
+  g.Update(current,8,true);
+  CHECK_FALSE(g.holding);
+  CHECK(current.stations[0].p.x==doctest::Approx(2.0866));
+  current.stations.pop_back();
+  CHECK_FALSE(g.Update(current,9,false));
+  CHECK(current.stations.size()==2);
+  current=s;
+  current.stations[0].p.x=.09;
+  g.Update(current,10,false);
+  CHECK_FALSE(g.holding);
+  CHECK(current.stations[0].p.x==.09);
+  s.stations[1].generation=Generation::V2;
+  CHECK_FALSE(g.Update(s,11,false));
+}
+
+TEST_CASE("PICO: live capture, rejected update, expiry and immediate in-place replacement") {
+  Rig r(true);
+  const auto dir=std::filesystem::temp_directory_path()/("lhsync-live-"+std::to_string(std::random_device{}()));
+  REQUIRE(std::filesystem::create_directory(dir));
+  auto probe=(dir/"pico-calibration").string();
+  auto dest=(dir/"pico-room-1.txt").string();
+  const std::string id(32,'b');
+  std::string body="PICO2 2 1 LHB-00000001 LHB-00000002 LHR-00000001 0 0 0  0 0 0  0 0 0  0 0 0  0.01 0 0  0 0 0  1 0 0";
+  r.host.SetProbe(probe);
+  r.Start();
+  for (int i:{1,3}) {
+    auto p=MakePose();
+    p.vecPosition[0]=(i-1)/2;
+    r.host.OnPose(i,p);
+  }
+  Transform x;
+  x.active=true;
+  auto request=[&](std::string message,double expected) {
+    REQUIRE(WriteFileAtomic(probe+".request",message));
+    r.runtime.now+=.55;
+    r.host.Apply(x,false);
+    auto p=MakePose();
+    REQUIRE(r.host.OnPose(2,p));
+    CHECK(p.vecWorldFromDriverTranslation[0]==doctest::Approx(expected));
+  };
+  request("begin "+id+" 0",0);
+  request("sample "+id+" 1",0);
+  CHECK(r.host.SamplingRoom());
+  request("apply "+id+" 1\n"+body,.01);
+  CHECK_FALSE(r.host.SamplingRoom());
+  std::string text;
+  REQUIRE(ReadFile(dest,text));
+  CHECK(text==body);
+  request("",.01);
+  request("begin "+id+" 0",.01);
+  request("sample "+id+" 1",0);
+  request("apply "+id+" 1\nbad",.01);
+  REQUIRE(ReadFile(dest,text));
+  CHECK(text==body);
+  request("",.01);
+  request("begin "+id+" 0",.01);
+  request("sample "+id+" 1",0);
+  r.runtime.now+=9;
+  request("sample "+id+" 1",.01);
+  CHECK_FALSE(r.host.SamplingRoom());
+  request("",.01);
+  request("begin "+id+" 0",.01);
+  request("sample "+id+" 1",0);
+  body.replace(body.find("0.01"),4,"0.02");
+  request("apply "+id+" 1\n"+body,.02);
+  REQUIRE(ReadFile(dest,text));
+  CHECK(text==body);
+  REQUIRE(ReadFile(probe+".state",text));
+  CHECK(text.find("1 1 0 live "+id+" applied")==0);
+  request("",.02);
+  const std::string header="PICO3 2 1 LHB-00000001 LHB-00000002 LHR-00000001 ";
+  request("begin "+id+" 0",.02);
+  request("sample "+id+" 1",0);
+  request("apply "+id+" 1\n"+header+"0 0 0  0 0 .11  .06 0 0  0 0 0  1 0 0",.02);
+  REQUIRE(ReadFile(dest,text));
+  CHECK(text==body);
+  request("",.02);
+  request("begin "+id+" 0",.02);
+  request("sample "+id+" 1",0);
+  request("apply "+id+" 1\n"+header+"0 0 0  0 0 .02  .06 0 0  0 0 0  1 0 0",.06);
+  request("",.06);
+  auto rotated=MakePose();
+  rotated.vecPosition[0]=1;
+  REQUIRE(r.host.OnPose(2,rotated));
+  CHECK(rotated.qWorldFromDriverRotation.z==doctest::Approx(std::sin(.01)));
+  CHECK(rotated.vecWorldFromDriverTranslation[0]==doctest::Approx(.06));
+  request("begin "+id+" 0",.06);
+  request("sample "+id+" 1",0);
+  const std::string zones="PICO4 2 1 LHB-00000001 LHB-00000002 LHR-00000001 0 0 0  0 0 0  .01 0 0  .04 0 0 ";
+  request("apply "+id+" 1\n"+zones+"0 1 0  0 .70 1.10  0 0 0  1 0 0",.05);
+  request("",.05);
+  for (double y : {.4,.7,.9,1.1,1.6}) {
+    auto tracker=MakePose();
+    tracker.vecPosition[1]=y;
+    REQUIRE(r.host.OnPose(2,tracker));
+    CHECK(tracker.vecWorldFromDriverTranslation[0]==doctest::Approx(y<=.7?.05:y>=1.1?.01:.03));
+  }
+  request("begin "+id+" 0",.05);
+  request("sample "+id+" 1",0);
+  request("apply "+id+" 1\n"+zones+"0 0 0  0 .70 1.10  0 0 0  1 0 0",.05);
+  std::filesystem::remove(probe+".request");
+  std::filesystem::remove(probe+".state");
+  std::filesystem::remove(dest);
+  std::filesystem::remove(dir);
+}
+
+TEST_CASE("PICO2 profiles: 2-4 stations, 1-2 trackers, no subset or duplicate keys") {
+  for (int n : {2,3,4}) for (int hands : {1,2}) {
+    Rig r(true);
+    if (hands == 2) r.props.Add(6, "lighthouse", vr::TrackedDeviceClass_GenericTracker, "LHR-00000002", "Tracker");
+    const int indices[] = {1,3,5,7};
+    std::string keys, points;
+    for (int i = 0; i < n; ++i) {
+      auto serial = "LHB-0000000" + std::to_string(i+1);
+      keys += serial + " ";
+      points += std::to_string(i) + " 0 0 ";
+      if (i >= 2) r.props.Add(indices[i], "lighthouse", vr::TrackedDeviceClass_TrackingReference, serial, "Base");
+    }
+    r.devices.Scan();
+    const auto trackers = hands == 1 ? "LHR-00000001 " : "LHR-00000001 LHR-00000002 ";
+    std::string prefix = "PICO2 " + std::to_string(n) + " " + std::to_string(hands) + " ";
+    std::string body = "0 0 0  0 0 0  0 0 0  0 0 0  0.01 0 0 " + points;
+    r.host.AddRoom(prefix + keys + trackers + body, 1);
+    body.replace(body.find("0.01"), 4, "0.02");
+    r.host.AddRoom(prefix + "LHB-00000002 " + keys.substr(13) + trackers + body, 2);
+    r.host.AddRoom("PICO2 2 1 LHB-00000001 LHB-00000002 LHR-00000001 "
+                   "0 0 0  0 0 0  0 0 0  0 0 0  0.02 0 0  0 0 0  1 0 0", 3);
+    r.Start();
+    for (int i = 0; i < n; ++i) {
+      auto p = MakePose();
+      p.vecPosition[0] = i;
+      r.host.OnPose(indices[i], p);
+    }
+    Transform x;
+    x.active = true;
+    r.host.Apply(x, false);
+    auto tracker = MakePose();
+    REQUIRE(r.host.OnPose(2, tracker));
+    CHECK(tracker.vecWorldFromDriverTranslation[0] == doctest::Approx(n == 2 ? .02 : .01));
+    auto moved = MakePose();
+    moved.vecPosition[0] = 0.15;
+    r.host.OnPose(1, moved);
+    r.host.Apply(x, false);
+    tracker = MakePose();
+    REQUIRE(r.host.OnPose(2, tracker));
+    CHECK(tracker.vecWorldFromDriverTranslation[0] == 0);
   }
 }

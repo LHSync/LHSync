@@ -73,6 +73,10 @@ class Host {
   virtual void Complete(StationSnapshot & /*s*/) {}
   // The transform for the lighthouse devices, each worker tick (20 Hz).
   virtual void Apply(const Transform &x, bool hide_unplaced) = 0;
+  virtual bool SamplingRoom() const { return false; }
+  virtual bool AutomaticRoom() const { return false; }
+  virtual Transform RefineRoom(const Transform &x, bool /*enabled*/, bool /*paused*/) { return x; }
+  virtual void ResetAnchor() {}
   // Warning codes for the status message ("restart_steamvr", "space_calibrator_loaded", "origin_offset_changed").
   virtual std::vector<std::string> Warnings() = 0;
   virtual HostStats Stats() = 0;

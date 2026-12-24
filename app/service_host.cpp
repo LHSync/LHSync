@@ -4,6 +4,7 @@
 
 #include "app/host_facts.h"
 #include "app/pages/page_app.h"
+#include "app/pages/strings.h"
 #include "core/util/files.h"
 #include "core/util/strings.h"
 #include "platform/clock.h"
@@ -26,6 +27,14 @@ ServiceHost::ServiceHost(Options options) : opt_(std::move(options)) {
 ServiceHost::~ServiceHost() { Stop(); }
 
 void ServiceHost::Start() {
+  if (model_.pico.enabled) {
+    std::string lang;
+    ReadFile(JoinPath(platform::DataDir(), "pico-language.txt"), lang);
+    pages::russian = Trim(lang) != "en";
+    std::string mode;
+    ReadFile(JoinPath(platform::ExecutableDir(),"pico-room.mode"),mode);
+    model_.pico.automatic=mode!="manual";
+  }
   control_->Start();
   setup_->Start();
 }
@@ -58,6 +67,9 @@ void ServiceHost::OnCommand(const Command &c) {
     return;
   }
   switch (c.kind) {
+    case Command::PicoAction:
+      if (model_.pico.enabled) PicoCommand(c.arg);
+      break;
     case Command::OpenDataFolder:
       Open(model_.data_dir);
       break;
@@ -129,6 +141,7 @@ void ServiceHost::StartUpdateCheck() {
 
 bool ServiceHost::Poll() {
   bool changed = control_->Poll(model_);
+  if (model_.pico.enabled) changed |= PollPico();
   changed |= setup_->Poll(model_.setup);
 #ifdef __linux__
   bool rows = setup_->pc_rows_shown();

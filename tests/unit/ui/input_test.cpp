@@ -35,6 +35,52 @@ TEST_CASE("tabs: a click on a label opens the tab") {
   CHECK(app.ui.tab == 0);
 }
 
+TEST_CASE("PICO mode: five tabs, language commands and safe dialogs") {
+  PageModel m = Fixture("status_aligned.json");
+  m.pico.enabled = true;
+  PageApp app;
+  for (int i=0;i<5;i++) {
+    const float xs[]={72,175,320,478,632};
+    ClickAt(app,m,xs[i],114);
+    CHECK(app.ui.tab == i);
+  }
+  auto lang=ClickAt(app,m,1010,58);
+  REQUIRE(lang.size()==1);
+  CHECK(lang[0].kind==Command::PicoAction);
+  CHECK(lang[0].arg=="ru");
+  CHECK(ActionOf(lang[0])=="cmd:pico:ru");
+  CHECK(m.pico.automatic);
+  CHECK(ClickAt(app,m,1100,270).empty());
+  CHECK(app.ui.dialog.empty());
+  auto manual=ClickAt(app,m,1130,456);
+  REQUIRE(manual.size()==1);
+  CHECK(ActionOf(manual.front())=="cmd:pico:manual");
+  m.pico.automatic=false;
+  auto automatic=ClickAt(app,m,930,572);
+  REQUIRE(automatic.size()==1);
+  CHECK(ActionOf(automatic.front())=="cmd:pico:auto");
+  ClickAt(app,m,380,270);
+  CHECK(app.ui.pico_mode=="left");
+  CHECK(ClickAt(app,m,1100,270).empty());
+  CHECK(app.ui.dialog=="pico:left");
+  auto cv=Rec();
+  app.KeyDown(m,cv,Key::Escape);
+  ClickAt(app,m,480,118);
+  CHECK(ClickAt(app,m,1120,360).empty());
+  CHECK(app.ui.dialog=="pico:usb");
+  app.KeyDown(m,cv,Key::Escape);
+  CHECK(ClickAt(app,m,1120,440).empty());
+  CHECK(app.ui.dialog.empty());
+  auto probe=ClickAt(app,m,160,526);
+  REQUIRE(probe.size()==1);
+  CHECK(ActionOf(probe.front())=="cmd:pico:check");
+  auto report=ClickAt(app,m,933,598);
+  REQUIRE(report.size()==1);
+  CHECK(ActionOf(report.front())=="cmd:pico:report");
+  CHECK(ClickAt(app,m,1100,598).empty());
+  CHECK(app.ui.dialog=="pico:reportusb");
+}
+
 TEST_CASE("status: buttons give commands; a disabled button gives none") {
   PageModel m = Fixture("status_aligned.json");
   PageApp app;

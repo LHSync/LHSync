@@ -144,7 +144,8 @@ static void device_info(void) {
   ll_underscores(model);
   ll_underscores(fw);
 #ifdef LHSYNC_PICO4
-  strcpy(codename, "PICOA8110");
+  extern const char *pico_product(void);
+  snprintf(codename, sizeof codename, "%s", pico_product());
 #endif
   ll_underscores(codename);
   ident.serial = serial;

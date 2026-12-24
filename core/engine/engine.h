@@ -44,6 +44,7 @@ class Engine {
   // Link thread. The calibration payload of a C line.
   bool SetRig(const std::string &payload, std::string *error);
   void OnCameraFrame(double pc_recv, const CameraFrame &frame);
+  void OnGyro(double pc_recv,double hs,double speed);
   // A clock round trip: PC times of the P line's sending and the Q line's arrival, the headset's CLOCK_MONOTONIC (s).
   void OnClockSample(double pc_send, double pc_recv, double headset_s);
   // A new connection: the clock and the frame grid start over.
@@ -69,7 +70,7 @@ class Engine {
   bool GravityFrame(M3 &C, M3 &turn, std::string &key);
   void SetGravity(bool on, const M3 &tilt);
   // 20 Hz. The transform to apply now.
-  Transform Tick(double now);
+  Transform Tick(double now, bool sampling_room = false, bool automatic_room = false);
   void SetPaused(bool paused);
   // Drops the sightings, the alignment, the applied transform, the kept height and the headset's saved alignment.
   void Realign();

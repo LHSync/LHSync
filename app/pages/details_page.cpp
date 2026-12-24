@@ -70,11 +70,23 @@ float BuildDetailsPage(PageContext &c) {
   next(Group(c, y, "details.alignment",
              {{Str("details.yaw"), deg(s.yaw_deg, 1)},
               {Str("details.offset"), offset},
-              {Str("details.median_error"), deg(s.median_deg, 2)},
+              {s.quality_rays ? Bi("Медиана в пределах 0,5°","Median within 0.5°") : Str("details.median_error"), deg(s.median_deg, 2)},
               {Str("details.sightings"), Int(s.sightings)},
               {Str("details.settling"), Has(s.settling_cm) ? StrFill("value.cm", {{"n", Fmt("%.1f", s.settling_cm)}})
                                                            : std::string(Str("value.none"))}}));
 
+  if(s.quality_rays>0) {
+    auto line=[](const StatusModel::Errors &q) {
+      if(q.count<=0)return std::string(Str("value.none"));
+      return Fmt("%.2f° / %.2f°   ·   %.0f%%   ·   %d",q.med,q.p90,100.*q.outside/q.count,q.count);
+    };
+    Rows rows={{Bi("Кандидаты до 5° из всех точек","Candidates within 5° / spots"),Fmt("%d / %d",s.quality.count,s.quality_rays)},
+               {Bi("За 10 с","Last 10 s"),Bi("Медиана / P90   ·   за 0,5°   ·   точек","Median / P90   ·   over 0.5°   ·   count")},
+               {Bi("Все камеры","All cameras"),line(s.quality)}};
+    for(int i=0;i<(int)s.camera_quality.size();i++)
+      rows.push_back({Fmt(Bi("Камера %d","Camera %d"),i),line(s.camera_quality[i])});
+    next(Group(c,y,"details.pico_quality",rows));
+  }
   std::string delay = Str("value.none");
   if (Has(s.pose_delay_ms))
     delay = StrFill(s.delay_learned ? "value.learned" : "value.not_learned", {{"ms", Fmt("%.1f", s.pose_delay_ms)}});

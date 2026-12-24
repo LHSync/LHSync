@@ -466,6 +466,11 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
       pos = e + 1;
       if (!line.empty() && line.back() == '\r') line.pop_back();
       switch (KindOf(line)) {
+        case LineKind::Gyro: {
+          double hs, speed;
+          if (have_rig && ParseGyro(line,hs,speed)) engine_.OnGyro(rx,hs,speed);
+          break;
+        }
         case LineKind::Frame: {
           if (fault) end_fault();
           if (!framed) {

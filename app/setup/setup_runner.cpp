@@ -57,7 +57,7 @@ void SetupRunner::Stop() {
   bool kill = false;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    kill = started_server_;
+    kill = started_server_ && !opt_.pico_detection;
     started_server_ = false;
   }
   if (kill && !opt_.adb_exe.empty()) {
@@ -260,7 +260,7 @@ void SetupRunner::Run() {
       }
     }
 
-    if (active || have_cmd) LoadModules();
+    if (!opt_.pico_detection && (active || have_cmd)) LoadModules();
     bool pc_cmd = have_cmd && (cmd.kind == Command::SetupPcInstall || cmd.kind == Command::SetupPcUninstall ||
                                cmd.kind == Command::SetupMonado);
     PcRound(pc_cmd ? &cmd : nullptr);
@@ -361,15 +361,22 @@ void SetupRunner::PollSteps(const Adb &adb) {
   std::vector<pages::AdbDevice> devices;
   for (const AdbDeviceLine &l : ParseDevices(r.output)) {
     if (l.state != "device" && l.state != "unauthorized") continue;
+    if (opt_.pico_detection && (l.serial.find(':')!=std::string::npos ||
+        l.serial.find("._tcp")!=std::string::npos)) continue;
     pages::AdbDevice d;
     d.serial = l.serial;
     d.authorized = l.state == "device";
+    if (opt_.pico_detection && d.authorized) d.model=l.model;
     devices.push_back(d);
   }
-  if (devices.empty()) ConnectAnnounced(adb);
+  if (opt_.pico_detection && devices.size()==1 && devices[0].authorized && devices[0].model.empty()) {
+    auto info=adb.Shell(devices[0].serial,"getprop ro.product.model");
+    if (info.exit_code==0) devices[0].model=ParseGetprop(info.output);
+  }
+  if (!opt_.pico_detection && devices.empty()) ConnectAnnounced(adb);
   // Codename and model.
   for (pages::AdbDevice &d : devices) {
-    if (!d.authorized) continue;
+    if (opt_.pico_detection || !d.authorized) continue;
     auto it = codenames_.find(d.serial);
     if (it == codenames_.end()) {
       platform::RunResult g = adb.Shell(d.serial, "getprop ro.product.device");
@@ -392,7 +399,7 @@ void SetupRunner::PollSteps(const Adb &adb) {
   // Root and installed version.
   StepState root = StepState::NotYet;
   std::string installed;
-  if (dev && dev->authorized && !dev->model.empty()) {
+  if (!opt_.pico_detection && dev && dev->authorized && !dev->model.empty()) {
     root = CheckRoot(adb, dev->serial) ? StepState::Done : StepState::Failed;
     if (root == StepState::Done) {
       const Module *m = ModuleFor(dev->codename, nullptr);

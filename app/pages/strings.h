@@ -1,6 +1,7 @@
 // Every user-visible string of the app, keyed by code. Placeholders are written {name}.
 #pragma once
 #include <cstring>
+#include <atomic>
 #include <string>
 #include <utility>
 #include <vector>
@@ -126,6 +127,7 @@ inline constexpr StringEntry kStrings[] = {
   {"details.yaw", "Yaw"},
   {"details.offset", "Offset"},
   {"details.median_error", "Median error"},
+  {"details.pico_quality", "PICO camera observations"},
   {"details.sightings", "Sightings in use"},
   {"details.settling", "Settling"},
   {"details.timing", "Timing"},
@@ -237,8 +239,18 @@ inline constexpr StringEntry kStrings[] = {
 };
 // clang-format on
 
+inline std::atomic<bool> russian{false};
+inline const char *Bi(const char *ru, const char *en) { return russian.load() ? ru : en; }
+inline constexpr StringEntry kRussian[] = {
+  {"details.pico_quality", "Наблюдения камер PICO"},
+#include "app/pages/russian.inc"
+};
 // Text of a code; the code itself when the table has no entry for it.
 inline const char *Str(const char *code) {
+  if (russian.load()) {
+    for (const StringEntry &e : kRussian)
+      if (std::strcmp(e.code, code) == 0) return e.text;
+  }
   for (const StringEntry &e : kStrings)
     if (std::strcmp(e.code, code) == 0) return e.text;
   return code;

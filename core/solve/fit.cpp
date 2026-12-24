@@ -77,6 +77,11 @@ Solver::FitR Solver::Fit(const X4 &x0, const std::vector<V3> &S, const std::vect
   Predict(x0, S, Z, P, Zq);
   std::vector<char> use(r.size(), 0);
   std::vector<int> kk(r.size(), 0);
+  const bool joint=pico_joint_ && !who && !axis && S.size()==3 && r.C.size()==r.size();
+  std::array<int,3> base_count{};
+  std::array<int,4> cam_count{};
+  std::array<std::vector<double>,4> cam_errors;
+  std::array<double,4> trust{1,1,1,1};
   int m = 0;
   for (size_t n = 0; n < r.size(); n++) {
     double a;
@@ -88,17 +93,43 @@ Solver::FitR Solver::Fit(const X4 &x0, const std::vector<V3> &S, const std::vect
     }
     Nearest(P, Zq, r.O[n], r.D[n], kk[n], a);
     if (a < (r.B.empty() || r.B[n] ? gate : std::min(gate, dim_gate)) &&
-        (r.A.empty() || FromStation(r.A[n], P[kk[n]], r.O[n], dot_))) { use[n] = 1; m++; }
+        (r.A.empty() || FromStation(r.A[n], P[kk[n]], r.O[n], dot_))) {
+      if(joint) {
+        int c=r.C[n];
+        if(c<0 || c>=4) continue;
+        ++base_count[kk[n]];
+        ++cam_count[c];
+        cam_errors[c].push_back(a);
+      }
+      use[n] = 1; m++;
+    }
   }
   out.n = m;
   if (m < 15) return out;
   std::vector<int> cnt;
   Cells(r, use, cnt);
+  // Limit the influence of a camera with many repeated observations or a
+  // broad residual distribution. Never zero a dim camera solely by brightness.
+  if(joint)for(int c=0;c<4;++c) {
+    if(cam_count[c]<8){trust[c]=.65;continue;}
+    PicoErrors e;
+    e.Measure(cam_errors[c]);
+    trust[c]=std::clamp(.65/std::max(.05,e.p90),.35,1.);
+  }
   struct Row { int k; V3 o, d; double sw; };
   std::vector<Row> rows;
   rows.reserve(m);
   for (size_t n = 0; n < r.size(); n++)
-    if (use[n]) rows.push_back({kk[n], r.O[n], r.D[n], std::sqrt(std::exp(-(now - r.T[n]) / TAU) / cnt[n])});
+    if (use[n]) {
+      double weight=std::exp(-(now-r.T[n])/TAU)/cnt[n];
+      if(joint) {
+        int c=r.C[n];
+        double balance=std::clamp(m/(3.*base_count[kk[n]]),.5,2.);
+        double coverage=std::clamp(m/(4.*cam_count[c]),.5,1.5);
+        weight*=trust[c]*std::sqrt(balance*coverage);
+      }
+      rows.push_back({kk[n],r.O[n],r.D[n],std::sqrt(weight)});
+    }
   const X4 xa = xa_in ? *xa_in : x0;
   V3 c;
   for (auto &s : S) c += s;

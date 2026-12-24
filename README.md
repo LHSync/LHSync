@@ -1,27 +1,38 @@
-﻿# LHSync for PICO 4
+# LHSync for PICO 4
 
-Wirelessly align Lighthouse trackers with PICO 4 in SteamVR. Connect the headset via USB for initial setup. Once installed, the headset service starts at boot through Magisk.
+Use Lighthouse trackers with a PICO 4 in SteamVR. LHSync aligns the two tracking spaces over Wi-Fi using headset cameras, gyroscope data and a tracker mounted on the right controller.
 
-## Requirements
+**[Download v0.2.0 pre-release](https://github.com/SleepySle/LHSync_Pico_4/releases/tag/pico4-v0.2.0)** · [Russian troubleshooting guide](PICO-SUPPORT.md)
 
-- **PICO 4 A8110 running PICO OS 5.13.8, with root access and Magisk installed.** The headset camera service requires root.
-- A 64-bit Windows PC, SteamVR, and a VR streaming app that connects the headset to SteamVR. Connect the PC and headset to the same local network.
-- Three Lighthouse base stations. For calibration, you also need two Lighthouse trackers that can be rigidly attached to the PICO controllers.
+## Tested setup
 
-## Installation
+- PICO 4 (A8110), PICO OS 5.13.8, root and Magisk. PICO 4 Pro and Ultra compatibility still needs hardware testing.
+- Windows x64, SteamVR, PICO Connect and OpenHouse with three Lighthouse 1.0 base stations.
+- A trusted local network shared by the PC and headset, plus a USB cable for initial setup.
 
-1. Download the ZIP from [Releases](https://github.com/SleepySle/LHSync_Pico_4/releases) and extract it.
-2. Close SteamVR and disable other playspace alignment tools. Run the top-level Install.cmd to register the LHSync driver. If an older LHSync driver is registered, run its Uninstall.cmd first.
-3. Connect the headset via USB, enable USB debugging, and authorize the PC on the headset. Run Headset/Install.cmd and grant root access to ADB in Magisk. Wait for the message Wi-Fi autostart installed.
-4. Disconnect USB and connect the headset to SteamVR over Wi-Fi using your VR streaming app. LHSync.exe is in lhsync/bin/win64. If discovery fails, enter the headset's local IP address in LHSync.
-5. Turn on the base stations and trackers. Look toward the stations from several places in the room and wait for LHSync to show Aligned.
+## Get started
 
-ALVR and other streaming clients have yet to be verified. The v0.1.0 calibration wizard requires SteamVR to report the controller IDs PICO_CONTROLLER_LEFT and PICO_CONTROLLER_RIGHT.
+1. Close SteamVR and disable other playspace alignment tools. Run **LHSync-PICO-0.2.0.exe** and install the PC driver on the Install tab.
+2. Connect the headset by USB and authorize USB debugging. Install the Wi-Fi module from the same tab and grant ADB root access in Magisk. The module starts at boot.
+3. Disconnect USB, start PICO Connect and SteamVR, then turn on the trackers. Secure one tracker firmly to the right controller and keep it there.
+4. Leave automatic mode on. Move the controller in several directions and rotate your wrist around different axes for 15–20 seconds. LHSync looks for one matching tracker. You can skip the manual calibration wizard.
 
-## Tracker calibration
+## Check alignment
 
-1. Rigidly attach one tracker to each controller and run Calibrate.exe.
-2. Press Enter. Recording starts after four seconds and lasts 45 seconds. Move each hand slowly and independently from knee to shoulder height, forward, and to the sides. Rotate your wrists around different axes.
-3. Once the profile is saved, restart SteamVR. Remove the trackers from the controllers and leave both powered on. Check alignment by touching the controller to a tracker at chest height and near your feet.
+If the pair is missing, check that SteamVR sees the right controller and its tracker. Repeat the wrist movements. The LHSync log records a successful match as `pico.hand_lock`. Use **LHSync-Diagnostics.exe** to collect a local support ZIP. Review it before sharing.
 
-LHSync saves profiles in lhsync/bin/win64/pico-room-N.txt and selects them using the base stations and trackers. Recalibrate when moving to a different room or using different hardware. If the PC's IP address changes, rerun Headset/Install.cmd.
+This is experimental software. A test with stationary feet showed less than 6 mm of movement during head turns and bends. After leg lifts, several trackers shifted vertically together by about 2 cm. These measurements describe stability on one setup. Absolute foot accuracy across the room remains unverified.
+
+## Build
+
+The PICO package uses its own release number. The underlying LHSync runtime retains its upstream VERSION. Build the Windows targets with CMake and Visual Studio x64, then follow [the headset build script](headsets/pico4/device/build.ps1) to produce p4reader and p4daemon in build/pico4. Packaging requires Python with PyInstaller, NumPy and openvr, plus the extracted LHSync-PICO4 2.0.0 base package containing Headset and lhsync.
+
+```powershell
+cmake --preset windows
+cmake --build --preset windows --parallel 5
+ctest --preset windows -R steamvr
+python tools/build_assistant.py path/to/LHSync-PICO4
+python -m unittest discover -s tools -p "test_*.py"
+```
+
+See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

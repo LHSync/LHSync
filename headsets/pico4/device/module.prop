@@ -1,0 +1,6 @@
+id=lhsync_pico4
+name=LHSync Wi-Fi + PICO Gyro
+version=1.2 (LHSync 0.5 Preview)
+versionCode=3
+author=Local LHSync integration
+description=Streams PXR camera spots and optional angular speed to the configured PC. Disable and reboot to stop automatic startup.
