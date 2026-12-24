@@ -1,27 +1,27 @@
-# LHSync для PICO 4
+﻿# LHSync for PICO 4
 
-Беспроводное совмещение трекеров Lighthouse с PICO 4 в SteamVR. USB нужен для первой установки службы на шлем. После установки Magisk запускает службу при загрузке шлема.
+Wirelessly align Lighthouse trackers with PICO 4 in SteamVR. Connect the headset via USB for initial setup. Once installed, the headset service starts at boot through Magisk.
 
-## Требования
+## Requirements
 
-- **PICO 4 A8110 с PICO OS 5.13.8, root-доступом и Magisk.** Службе камер нужны права root.
-- Windows x64, SteamVR и приложение для подключения шлема к SteamVR. Шлем и ПК должны быть в одной локальной сети.
-- Три базовые станции Lighthouse. Для калибровки нужны два трекера, которые можно временно закрепить на контроллерах PICO.
+- **PICO 4 A8110 running PICO OS 5.13.8, with root access and Magisk installed.** The headset camera service requires root.
+- A 64-bit Windows PC, SteamVR, and a VR streaming app that connects the headset to SteamVR. Connect the PC and headset to the same local network.
+- Three Lighthouse base stations. For calibration, you also need two Lighthouse trackers that can be rigidly attached to the PICO controllers.
 
-## Установка
+## Installation
 
-1. Скачайте и полностью распакуйте ZIP из [Releases](https://github.com/SleepySle/LHSync_Pico_4/releases).
-2. Закройте SteamVR, отключите другие программы совмещения координат и запустите Install.cmd из корня архива. Он регистрирует драйвер SteamVR. Если зарегистрирована старая копия LHSync, сначала запустите её Uninstall.cmd.
-3. Подключите PICO к ПК по USB. Включите отладку по USB, подтвердите подключение на шлеме и запустите Headset/Install.cmd. Разрешите Magisk выдать root для ADB. Дождитесь сообщения Wi-Fi autostart installed.
-4. Отсоедините USB, подключите шлем к SteamVR по Wi-Fi через выбранное VR-приложение. Приложение LHSync.exe находится в lhsync/bin/win64. Если шлем не найден автоматически, добавьте его локальный IP в настройках LHSync.
-5. Включите базы и трекеры. Посмотрите на базы с разных точек и дождитесь статуса Aligned.
+1. Download the ZIP from [Releases](https://github.com/SleepySle/LHSync_Pico_4/releases) and extract it.
+2. Close SteamVR and disable other playspace alignment tools. Run the top-level Install.cmd to register the LHSync driver. If an older LHSync driver is registered, run its Uninstall.cmd first.
+3. Connect the headset via USB, enable USB debugging, and authorize the PC on the headset. Run Headset/Install.cmd and grant root access to ADB in Magisk. Wait for the message Wi-Fi autostart installed.
+4. Disconnect USB and connect the headset to SteamVR over Wi-Fi using your VR streaming app. LHSync.exe is in lhsync/bin/win64. If discovery fails, enter the headset's local IP address in LHSync.
+5. Turn on the base stations and trackers. Look toward the stations from several places in the room and wait for LHSync to show Aligned.
 
-Совместимость с ALVR и другими клиентами нужно проверять отдельно. В сборке v0.1.0 мастер ожидает, что левый и правый контроллеры появятся в SteamVR как PICO_CONTROLLER_LEFT и PICO_CONTROLLER_RIGHT. Если клиент использует другие идентификаторы, мастер не найдёт контроллеры.
+ALVR and other streaming clients have yet to be verified. The v0.1.0 calibration wizard requires SteamVR to report the controller IDs PICO_CONTROLLER_LEFT and PICO_CONTROLLER_RIGHT.
 
-## Калибровка
+## Tracker calibration
 
-1. Жёстко закрепите по одному трекеру на правом и левом контроллерах. Запустите Calibrate.exe.
-2. Нажмите Enter. Через четыре секунды начнётся 45-секундная запись. Медленно перемещайте руки независимо от уровня колен до плеч, в стороны и вперёд. Поворачивайте запястья вокруг разных осей.
-3. После сохранения профиля перезапустите SteamVR. Снимите трекеры с контроллеров и оставьте оба включёнными. Проверьте совмещение у груди и у стоп.
+1. Rigidly attach one tracker to each controller and run Calibrate.exe.
+2. Press Enter. Recording starts after four seconds and lasts 45 seconds. Move each hand slowly and independently from knee to shoulder height, forward, and to the sides. Rotate your wrists around different axes.
+3. Once the profile is saved, restart SteamVR. Remove the trackers from the controllers and leave both powered on. Check alignment by touching the controller to a tracker at chest height and near your feet.
 
-LHSync сохраняет профиль в lhsync/bin/win64/pico-room-N.txt и выбирает его по станциям и трекерам. Для другой комнаты или комплекта оборудования выполните калибровку заново. Если изменился IP компьютера, повторите установку службы через Headset/Install.cmd.
+LHSync saves profiles in lhsync/bin/win64/pico-room-N.txt and selects them using the base stations and trackers. Recalibrate when moving to a different room or using different hardware. If the PC's IP address changes, rerun Headset/Install.cmd.
