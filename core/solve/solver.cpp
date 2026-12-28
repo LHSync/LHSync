@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 
 #include "core/math/linalg.h"
@@ -205,7 +206,7 @@ void Solver::Regain(double now, int cur, int sa) {
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
-  Rays r = GetRays(std::max(now - ACQ_WIN, since_));
+  Rays r = GetRays(std::max(now - ACQ_WIN, AcqSince()));
   X4 x = x_;
   for (double gate : {16.0, 6.0, GATE, 0.6}) {
     FitR f = Fit(x, S, Z, r, now, gate, nullptr, nullptr, DimGate());
@@ -340,7 +341,9 @@ StepStat Solver::Step(double /*now*/) {
     Support(unc_x_, S, Z, r, INLIER, cu);
     Support(x_, S, Z, r, INLIER, cc);
     int su = Score(cu), sc = Score(cc);
-    if (su >= kLockScore && su > kBeat * sc + kBeatMargin) {
+    int nu = std::accumulate(cu.begin(), cu.end(), 0), nc = std::accumulate(cc.begin(), cc.end(), 0);
+    // One station is enough to choose between two known alignments.
+    if ((su >= kLockScore && su > kBeat * sc + kBeatMargin) || (nu >= kUndoMin && nu > kBeat * nc + kBeatMargin)) {
       emit_("align.jump_undone", {FNum("yaw_deg", unc_x_[0] * kDeg, 2), FNum("tx_m", unc_x_[1], 3),
                                   FNum("ty_m", unc_x_[2], 3), FNum("tz_m", unc_x_[3], 3), FInt("support", su),
                                   FInt("carried_support", sc)});
@@ -382,7 +385,7 @@ StepStat Solver::Step(double /*now*/) {
       }
     }
     if (got) {
-      Rays ra = Bright(GetRays(std::max(now - ACQ_WIN, since_)));
+      Rays ra = Bright(GetRays(std::max(now - ACQ_WIN, AcqSince())));
       std::string lamp, lamp_c;
       bool on_lamp = OnLamp(xa, ra, lamp), cur_lamp = has_x_ && OnLamp(x_, ra, lamp_c);
       int cur = has_x_ && !cur_lamp ? ThinnedScore(x_, now) : 0;

@@ -1,6 +1,7 @@
 // Solver: sightings (rays in headset space) and station poses (reference frame) to the alignment x = (yaw, t),
 // p_headset = Ry(yaw) p_reference + t.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -187,6 +188,8 @@ class Solver {
   X4 unc_x_{};
   std::map<int, double> unc_h_;
   double unc_t_ = 0;
+  // Acquisitions use the sightings from this time on, none from before an unconfirmed jump.
+  double AcqSince() const { return has_unc_ ? std::max(since_, unc_t_) : since_; }
 
   Rays GetRays(double t0);
   void Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, double gate, std::vector<int> &cnt) const;

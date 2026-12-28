@@ -271,6 +271,32 @@ TEST_CASE("solver: a carried jump is undone when the headset space moved back") 
   CHECK(norm(s.x().t - before.t) < 0.02);
 }
 
+TEST_CASE("solver: one station decides whether a carried jump is undone") {
+  // Only the third station is in view after the jump.
+  for (bool back : {true, false}) {
+    CAPTURE(back);
+    Room room;
+    Events ev;
+    Solver s(ev.Fn(), 1, {});
+    room.Place(s);
+    REQUIRE(Acquires(s, room, 0));
+    const double yaw = 0.3;
+    const V3 Tj{0.6, 0.0, -0.8};
+    s.Carry(40, yaw, Tj);
+    Room third = room;
+    third.keys = {room.keys[2]};
+    third.S = {room.S[2]};
+    if (!back) third.truth = {room.truth.yaw + yaw, Ry(yaw) * room.truth.t + Tj};
+    for (double t = 40; t < 45; t += 1) {
+      third.Rays(s, t, t + 1);
+      s.Step(t + 1);
+    }
+    CHECK(ev.Has("align.jump_undone ") == back);
+    CHECK(std::fabs(Wrap(s.x().yaw - third.truth.yaw)) * kDeg < 0.5);
+    CHECK(norm(s.x().t - third.truth.t) < 0.03);
+  }
+}
+
 TEST_CASE("solver: before the first alignment, acquisition uses the rays of ACQ_COLD") {
   // Sightings of three stations from 0 to 40 s, then of the third station alone from 100 to 130 s; the first step at
   // 130 s: the newest ACQ_WIN s hold one station.

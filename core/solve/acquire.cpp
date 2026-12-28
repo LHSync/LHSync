@@ -141,7 +141,7 @@ bool Solver::Acquire(double now, X4 &best, int &bs, int &tight) {
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
   refused_sa_ = refused_tight_ = -1;
-  Rays all = GetRays(std::max(now - (has_x_ ? ACQ_WIN : ACQ_COLD), since_)), r = Bright(all);
+  Rays all = GetRays(std::max(now - (has_x_ ? ACQ_WIN : ACQ_COLD), AcqSince())), r = Bright(all);
   acq_dim_ = r.size() == all.size() && std::count(all.B.begin(), all.B.end(), 0) > 0;
   if (S.size() < 2 || r.size() < kAcqMinRays) return false;
   Rays t = Thin(r);
@@ -239,7 +239,7 @@ int Solver::ThinnedScore(const X4 &x, double now) {
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
-  Rays t = Thin(Bright(GetRays(std::max(now - ACQ_WIN, since_))));
+  Rays t = Thin(Bright(GetRays(std::max(now - ACQ_WIN, AcqSince()))));
   if (!t.size()) return 0;
   std::vector<int> c;
   Support(x, S, Z, t, INLIER, c);

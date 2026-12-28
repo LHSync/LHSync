@@ -111,6 +111,17 @@ def scenarios():
                         {"kind": "recenter", "t_s": 140, "t_m": [-0.6, -0.7, 0.8]}]
     out.append(s)
 
+    s = base("left_room_and_returned", "The head leaves the room at 110 s; headset space drifts by 4 deg and 0.8 m out "
+             "there and jumps back at 145 s. Back at 170 s, the head stays where only station 1 is in range.")
+    s["seed"] = 5
+    s["head"] = {"radius_m": 0.4}
+    s["noise"] = {"station_range_m": 4.6}
+    s["path"] = [{"kind": "wander", "duration_s": 110}, {"kind": "walk", "to_center_m": [14.0, 0.0]},
+                 {"kind": "wander", "duration_s": 30}, {"kind": "walk", "to_center_m": [-1.6, -1.6]}]
+    s["host_events"] = [{"kind": "drift", "t_s": 128, "duration_s": 10, "yaw_deg": 4, "t_m": [0.6, 0.0, -0.5]},
+                        {"kind": "recenter", "t_s": 145, "yaw_deg": -4, "t_m": [-0.6334, 0.0, 0.4569]}]
+    out.append(s)
+
     s = base("head_frozen_15s", "Head poses repeat the last pose from 120 s for 15 s; the head and the cameras move.")
     s["host_events"] = [{"kind": "freeze", "t_s": 120, "duration_s": 15}]
     out.append(s)
