@@ -17,6 +17,19 @@ Headset parts (Android NDK for Quest, Zig for the Steam Frame; an aarch64 Linux 
 python tools/build_headsets.py
 ```
 
+For the Steam Frame blob benchmark, cross-compile from PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force build\blob-bench
+python -m ziglang cc -target aarch64-linux-musl -std=c11 -O2 -iquote . -DBL_DISABLE_NEON -c tests\benchmarks\blobs_scan.c -o build\blob-bench\scalar.o
+python -m ziglang cc -target aarch64-linux-musl -std=c11 -O2 -iquote . tests\benchmarks\blobs_bench.c build\blob-bench\scalar.o -o build\blob-bench\blobs_bench
+```
+
+Copy `build\blob-bench\blobs_bench` to the Frame, run `chmod +x blobs_bench`, then `./blobs_bench`.
+Pass an optional iteration count per round (default 50). The benchmark checks matching outputs and compares
+five alternating rounds on synthetic images; the scalar build disables explicit NEON, not compiler
+auto-vectorization. Results exclude camera copying, I/O, and formatting; compare live `scan_us` too.
+
 Installer (Inno Setup 6):
 
 ```
