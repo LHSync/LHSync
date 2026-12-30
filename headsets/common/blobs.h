@@ -2,6 +2,12 @@
 #ifndef LHSYNC_HEADSETS_COMMON_BLOBS_H
 #define LHSYNC_HEADSETS_COMMON_BLOBS_H
 
+/* TinyCC (the Quest's Frida CModule) has no NEON intrinsics. */
+#if defined(__ARM_NEON) && !defined(__TINYC__) && !defined(BL_DISABLE_NEON)
+#include <arm_neon.h>
+#define BL_NEON 1
+#endif
+
 #define BL_MAXB 48       /* blobs per frame */
 #define BL_SATURATED 250 /* threshold of pass 1, pixel value */
 
@@ -28,6 +34,15 @@ static int bl_find(int *lab, int x) {
   return x;
 }
 
+/* Counts the pixel at offset px, which is >= T, in its cell. */
+static void bl_count(const struct bl_bufs *b, unsigned int px, int w, int cw, int ch, int hot) {
+  int y = (int)(px / (unsigned int)w), x = (int)(px - (unsigned int)y * (unsigned int)w);
+  if ((y >> 4) >= ch || (x >> 4) >= cw) return;
+  int q = (y >> 4) * cw + (x >> 4);
+  if (hot && b->hot[q]) return;
+  if (b->cells[q] < 65535) b->cells[q]++;
+}
+
 static int bl_pass(const struct bl_bufs *b, int w, int h, int T, int mark, int nbl, struct bl_out *o) {
   unsigned int n = (unsigned int)(w * h);
   int cw = w >> 4, ch = h >> 4, nc = cw * ch, hot = nc <= b->hot_cap;
@@ -37,18 +52,32 @@ static int bl_pass(const struct bl_bufs *b, int w, int h, int T, int mark, int n
   /* Word test: no byte of the 8 is >= min(T, 128). */
   unsigned long long add = 0x0101010101010101ull * (unsigned long long)(127 - (T - 1 > 127 ? 127 : T - 1));
   const unsigned long long *q8 = (const unsigned long long *)b->scratch;
-  unsigned int nw = n >> 3;
-  for (unsigned int j = 0; j < nw; j++) {
+  unsigned int nw = n >> 3, j = 0;
+#ifdef BL_NEON
+  if (T >= 0 && T <= 255) {
+    uint8x16_t vt = vdupq_n_u8((unsigned char)T);
+    for (; j + 8 <= nw; j += 8) { /* 64 pixels per step */
+      const unsigned char *s = b->scratch + (j << 3);
+      uint8x16_t ge[4];
+      for (int v = 0; v < 4; v++) ge[v] = vcgeq_u8(vld1q_u8(s + 16 * v), vt);
+      if (!vmaxvq_u8(vorrq_u8(vorrq_u8(ge[0], ge[1]), vorrq_u8(ge[2], ge[3])))) continue;
+      for (int v = 0; v < 4; v++) {
+        /* Narrows to 4 bits per pixel, then keeps one of them. */
+        unsigned long long m =
+            vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(ge[v]), 4)), 0) & 0x8888888888888888ull;
+        for (; m; m &= m - 1)
+          bl_count(b, (j << 3) + 16u * (unsigned int)v + (unsigned int)(__builtin_ctzll(m) >> 2), w, cw, ch, hot);
+      }
+    }
+  }
+#endif
+  /* The pixels NEON did not take; all of them without it. */
+  for (; j < nw; j++) {
     unsigned long long x = q8[j];
     if (!(((x + add) | x) & 0x8080808080808080ull)) continue;
     for (int bb = 0; bb < 8; bb++) {
       if ((int)((x >> (8 * bb)) & 0xFF) < T) continue;
-      unsigned int px = (j << 3) + (unsigned int)bb;
-      int y = (int)(px / (unsigned int)w), xx = (int)(px - (unsigned int)y * (unsigned int)w);
-      if ((y >> 4) >= ch || (xx >> 4) >= cw) continue;
-      int q = (y >> 4) * cw + (xx >> 4);
-      if (hot && b->hot[q]) continue;
-      if (cells[q] < 65535) cells[q]++;
+      bl_count(b, (j << 3) + (unsigned int)bb, w, cw, ch, hot);
     }
   }
   for (int q = 0; q < nc; q++) lab[q] = q;
@@ -86,6 +115,22 @@ static int bl_pass(const struct bl_bufs *b, int w, int h, int T, int mark, int n
       o->pk[bi] = 0;
     }
     int x0 = (q % cw) * 16, y0 = (q / cw) * 16;
+#ifdef BL_NEON
+    static const unsigned char column[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    uint8x16_t col = vld1q_u8(column), vt = vdupq_n_u8((unsigned char)(T > 0 ? T : 0)), peak = vdupq_n_u8(0);
+    for (int y = y0; y < y0 + 16; y++) {
+      uint8x16_t v = vld1q_u8(b->scratch + (unsigned int)y * (unsigned int)w + x0);
+      uint8x16_t ge = vcgeq_u8(v, vt); /* 0xFF where the pixel is >= T */
+      peak = vmaxq_u8(peak, v);
+      unsigned int count = vaddvq_u8(vandq_u8(ge, vdupq_n_u8(1)));
+      unsigned int columns = vaddlvq_u8(vandq_u8(ge, col));
+      o->sx[bi] += (unsigned long long)(x0 * 10 + 5) * count + 10ull * columns;
+      o->sy[bi] += (unsigned long long)(y * 10 + 5) * count;
+      o->np[bi] += count;
+    }
+    int top = vmaxvq_u8(peak);
+    if (top > o->pk[bi]) o->pk[bi] = top;
+#else
     for (int y = y0; y < y0 + 16; y++) {
       const unsigned char *row = b->scratch + (unsigned int)y * (unsigned int)w;
       for (int x = x0; x < x0 + 16; x++) {
@@ -97,6 +142,7 @@ static int bl_pass(const struct bl_bufs *b, int w, int h, int T, int mark, int n
         o->np[bi]++;
       }
     }
+#endif
   }
   return nbl;
 }
