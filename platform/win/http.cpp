@@ -1,6 +1,9 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <cstdio>
+
+#include "core/util/files.h"
 #include "platform/http.h"
 #include "platform/win/wide.h"
 
@@ -21,10 +24,12 @@ struct Handle {
 
 constexpr size_t kMaxBody = 1 << 20;
 
-}  // namespace
+// Takes one block of the body. false: the request ends with *error.
+using Sink = std::function<bool(const char *data, size_t size, std::string *error)>;
 
-HttpResponse HttpGet(const std::string &url, const std::string &user_agent, const std::string &accept,
-                     double timeout_s) {
+// The response without its body, which went to sink. ok_only: a status other than 200 ends the request at its headers.
+HttpResponse Request(const std::string &url, const std::string &user_agent, const std::string &accept,
+                     double timeout_s, bool ok_only, const Sink &sink) {
   HttpResponse r;
   UrlParts u;
   if (!ParseUrl(url, u)) {
@@ -74,7 +79,10 @@ HttpResponse HttpGet(const std::string &url, const std::string &user_agent, cons
     r.error = win::ErrorText("WinHttpQueryHeaders", GetLastError());
     return r;
   }
-  std::string body;
+  if (ok_only && status != 200) {
+    r.status = (int)status;
+    return r;
+  }
   for (;;) {
     DWORD avail = 0;
     if (!WinHttpQueryDataAvailable(req.h, &avail)) {
@@ -89,14 +97,59 @@ HttpResponse HttpGet(const std::string &url, const std::string &user_agent, cons
       return r;
     }
     if (got == 0) break;
-    if (body.size() + got > kMaxBody) {
-      r.error = "body over 1 MiB";
-      return r;
-    }
-    body.append(chunk.data(), got);
+    if (!sink(chunk.data(), got, &r.error)) return r;
   }
   r.status = (int)status;
-  r.body = body;
+  return r;
+}
+
+}  // namespace
+
+HttpResponse HttpGet(const std::string &url, const std::string &user_agent, const std::string &accept,
+                     double timeout_s) {
+  std::string body;
+  auto sink = [&](const char *data, size_t size, std::string *error) {
+    if (body.size() + size > kMaxBody) {
+      *error = "body over 1 MiB";
+      return false;
+    }
+    body.append(data, size);
+    return true;
+  };
+  HttpResponse r = Request(url, user_agent, accept, timeout_s, false, sink);
+  if (r.status) r.body = body;
+  return r;
+}
+
+HttpResponse HttpDownload(const std::string &url, const std::string &user_agent, const std::string &path,
+                          uint64_t max_bytes, double timeout_s, const std::function<bool(uint64_t)> &progress) {
+  HttpResponse r;
+  std::FILE *f = OpenForWriting(path);
+  if (!f) {
+    r.error = "the file cannot be written";
+    return r;
+  }
+  uint64_t written = 0;
+  r = Request(url, user_agent, std::string(), timeout_s, true, [&](const char *data, size_t size, std::string *error) {
+    if (size > max_bytes - written) {
+      *error = "the file is larger than expected";
+      return false;
+    }
+    if (std::fwrite(data, 1, size, f) != size) {
+      *error = "the file cannot be written";
+      return false;
+    }
+    written += size;
+    if (progress && !progress(written)) {
+      *error = "cancelled";
+      return false;
+    }
+    return true;
+  });
+  if (std::fclose(f) != 0 && r.error.empty()) {
+    r.status = 0;
+    r.error = "the file cannot be written";
+  }
   return r;
 }
 

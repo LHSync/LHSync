@@ -34,7 +34,7 @@ bool ProcessRunning(const std::string &image_name) {
 }
 
 bool StartDetached(const std::string &exe, const std::vector<std::string> &args, const std::string &working_dir,
-                   Pid *pid, std::string *error) {
+                   Pid *pid, std::string *error, bool leave_job) {
   std::wstring wexe = win::Wide(exe);
   std::wstring cmd = win::Wide(QuoteCommandLine(exe, args));
   std::wstring dir = win::Wide(working_dir);
@@ -45,8 +45,13 @@ bool StartDetached(const std::string &exe, const std::vector<std::string> &args,
   STARTUPINFOW si{};
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(wexe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr,
-                      dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
+  auto create = [&](DWORD flags) {
+    return CreateProcessW(wexe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS | flags,
+                          nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi);
+  };
+  // A job that allows no breakaway refuses the flag with ERROR_ACCESS_DENIED.
+  bool started = leave_job && create(CREATE_BREAKAWAY_FROM_JOB);
+  if (!started && !create(0)) {
     win::SetError(error, "CreateProcess", GetLastError());
     return false;
   }

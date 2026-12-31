@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include "app/app_update.h"
 #include "app/args.h"
 #include "app/fixture_host.h"
 #include "app/ico.h"
@@ -63,7 +64,9 @@ struct WindowRules {
       if (!server) return;
       double now = platform::MonotonicSeconds();
       bool alive = true;
-      if (now - last_alive_check >= 1.0) {
+      // A downloaded update installs between two SteamVR sessions: the app ends without delay then.
+      double every = host->Model().update == pages::PageModel::Update::Ready ? 0.1 : 1.0;
+      if (now - last_alive_check >= every) {
         last_alive_check = now;
         alive = platform::ProcessAlive(server_pid);
         if (!alive) {
@@ -106,7 +109,14 @@ struct WindowRules {
   }
 };
 
-ServiceHost::Options HostOptions() { return AppHostOptions(setup::FindPayloadRoot(platform::ExecutableDir())); }
+ServiceHost::Options HostOptions() {
+  std::string root = setup::FindPayloadRoot(platform::ExecutableDir());
+  ServiceHost::Options o = AppHostOptions(root);
+  std::string dir = UpdateFolder(root);
+  o.update.dir = dir;
+  o.update.start_installer = [dir](std::string *error) { return StartUpdateInstaller(dir, error); };
+  return o;
+}
 
 }  // namespace
 
@@ -131,6 +141,8 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+
+  if (a.mode == "run-update-setup") return RunUpdateSetupMode(a.server_pid, a.value);
 
   // One instance per user: a second start shows the first instance's window and ends.
   platform::SingleInstance instance;

@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 
+#include "app/app_update.h"
 #include "app/control_client.h"
 #include "app/setup/setup_runner.h"
 #include "app/update_check.h"
@@ -22,6 +23,7 @@ class ServiceHost : public AppHost {
     setup::SetupRunner::Options setup;
     std::string api_base = kGitHubApi;
     std::string repository = LHSYNC_REPOSITORY;
+    AppUpdate::Options update;        // version and repository are set from this
     std::function<bool(const std::string &)> open;  // empty: platform::OpenWithSystem
     std::function<std::string()> no_service_reason;  // empty: NoServiceReason (app/host_facts.h)
   };
@@ -54,6 +56,7 @@ class ServiceHost : public AppHost {
   pages::PageModel model_;
   std::unique_ptr<ControlClient> control_;
   std::unique_ptr<setup::SetupRunner> setup_;
+  std::unique_ptr<AppUpdate> app_update_;
   bool first_status_ = false;
   double next_host_facts_ = 0;  // s, time of the next no-service check
   int window_tab_ = 0, overlay_tab_ = 0;

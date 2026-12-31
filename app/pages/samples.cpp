@@ -190,6 +190,34 @@ std::vector<Sample> PreviewSamples(const std::string &app_version) {
     s.ui.tab = kTabStatus;
     out.push_back(std::move(s));
   }
+  // The update of this app: found, downloading, downloaded with and without SteamVR, and its failures.
+  using Update = PageModel::Update;
+  const struct {
+    const char *code;
+    Update state;
+    const char *error;
+  } updates[] = {{"update_found", Update::Found, ""},
+                 {"update_downloading", Update::Downloading, ""},
+                 {"update_ready", Update::Ready, ""},
+                 {"update_ready_close", Update::Ready, ""},
+                 {"update_not_downloaded", Update::NotDownloaded, "WinHttpSendRequest failed (error 12007)"},
+                 {"update_not_installed", Update::NotInstalled, "setup exit code 5"}};
+  for (auto &u : updates) {
+    Sample s;
+    s.name = std::string("status_") + u.code;
+    s.model = SampleModel("aligned", app_version);
+    if (std::string(u.code) == "update_ready_close") {
+      s.model.not_responding = true;
+      s.model.no_service = "host_off";
+    }
+    s.model.update_version = "2.1.0";
+    s.model.update = u.state;
+    s.model.update_in_app = true;
+    s.model.update_percent = 45;
+    s.model.update_error = u.error;
+    s.ui.tab = kTabStatus;
+    out.push_back(std::move(s));
+  }
   {
     Sample s;
     s.name = "status_warning_all";

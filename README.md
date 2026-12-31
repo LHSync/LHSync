@@ -15,6 +15,9 @@ PC finds the base stations among them and aligns lighthouse space to the headset
 2. On the app's **Modules** tab, install the headset part on the headset.
 3. Start SteamVR and look at each base station.
 
+When a new version is out, press **Update** on the **Status** tab. LHSync downloads it and installs it when SteamVR
+closes.
+
 ### Linux
 
 1. Run `LHSync-x86_64.AppImage`.
@@ -105,8 +108,8 @@ on the headset until `~/.local/share/lhsync/relay.key` is deleted or the headset
 ## Network
 
 LHSync uses UDP 47281 (discovery) and TCP 47280 (link) on the local network, and one update check to GitHub per start
-(switchable in Settings). The Steam Frame's headset part contacts GitHub only on **Update**. It sends no
-telemetry.
+(switchable in Settings). The app on Windows and the Steam Frame's headset part download from GitHub only on **Update**.
+It sends no telemetry.
 
 ## Uninstall
 

@@ -10,7 +10,7 @@
 
 namespace lhsync {
 
-bool ParseAppArgs(int argc, char **argv, bool write_icon, AppArgs &a) {
+bool ParseAppArgs(int argc, char **argv, bool windows, AppArgs &a) {
   for (int i = 1; i < argc; i++) {
     std::string s = argv[i];
     auto value = [&](std::string &out) {
@@ -25,14 +25,15 @@ bool ParseAppArgs(int argc, char **argv, bool write_icon, AppArgs &a) {
       continue;
     }
     if (!a.mode.empty()) return false;
-    if (s == "--server") {
+    bool update = windows && s == "--run-update-setup";
+    if (s == "--server" || update) {
       if (!value(v)) return false;
       a.server_pid = (platform::Pid)std::atoll(v.c_str());
-      if (a.server_pid <= 0) return false;
-      a.mode = "server";
+      if (a.server_pid <= 0 || (update && !value(a.value))) return false;
+      a.mode = s.substr(2);
     } else if (s == "--modules" || s == "--version") {
       a.mode = s.substr(2);
-    } else if (s == "--preview" || s == "--fixture" || (write_icon && s == "--write-icon")) {
+    } else if (s == "--preview" || s == "--fixture" || (windows && s == "--write-icon")) {
       if (!value(a.value)) return false;
       a.mode = s.substr(2);
     } else {

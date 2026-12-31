@@ -8,6 +8,7 @@
 #include "app/service_host.h"
 #include "core/util/json.h"
 #include "core/util/modules.h"
+#include "core/util/sha256.h"
 #include "tests/unit/app/test_util.h"
 
 using namespace lhsync;
@@ -117,6 +118,50 @@ TEST_CASE("the first status with check_updates true runs one update check") {
   CHECK(api.Requests().size() == 1);
   CHECK(first_status == 1);
   h.Stop();
+}
+#endif
+
+#ifdef _WIN32
+TEST_CASE("Update downloads the release that the update check found") {
+  std::string name = apptest::UniqueName("lhsync-test-host-");
+  const std::string setup = "MZ setup";
+  Sha256Digest d = Sha256(setup.data(), setup.size());
+  apptest::HttpServer web(404, "");
+  web.route = [&](const std::string &line, int &status, std::string &body) {
+    status = 200;
+    if (line.find("/releases/latest ") != std::string::npos)
+      body = R"({"tag_name":"v2.1.0","assets":[{"name":"LHSync-Setup.exe","size":8,"digest":"sha256:)" +
+             ToHex(d.data(), d.size()) + "\"}]}";
+    else
+      body = setup;
+  };
+  TestServer srv;
+  srv.greeting = {kHello, R"({"type":"status","t":1,"state":"aligned","settings":{"check_updates":true}})"};
+  REQUIRE(srv.Start(name));
+  Opened opened;
+  std::filesystem::path root = std::filesystem::temp_directory_path() / name;
+  ServiceHost::Options o = Opts(name, web.Base(), opened);
+  o.update.dir = (root / "update").u8string();
+  o.update.download_base = web.Base();
+  std::atomic<int> starts{0};
+  o.update.start_installer = [&](std::string *) { return ++starts > 0; };
+  ServiceHost h(o);
+  h.Start();
+  REQUIRE(PollUntil(h, [&] { return h.Model().update_in_app; }));
+  CHECK(h.Model().update_version == "2.1.0");
+  CHECK(web.Requests().size() == 1);
+  Command c;
+  c.kind = Command::UpdateApp;
+  h.OnCommand(c);
+  REQUIRE(PollUntil(h, [&] { return h.Model().update == pages::PageModel::Update::Ready; }));
+  h.Stop();
+  CHECK(starts == 1);
+  CHECK(opened.All().empty());
+  std::vector<std::string> reqs = web.Requests();
+  REQUIRE(reqs.size() == 2);
+  CHECK(reqs[1].rfind(std::string("GET /") + LHSYNC_REPOSITORY + "/releases/download/v2.1.0/LHSync-Setup.exe ", 0) == 0);
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
 }
 #endif
 

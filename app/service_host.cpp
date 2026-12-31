@@ -21,6 +21,9 @@ ServiceHost::ServiceHost(Options options) : opt_(std::move(options)) {
   control_ = std::make_unique<ControlClient>(co);
   setup_ = std::make_unique<setup::SetupRunner>(opt_.setup);
   model_.setup.adb_found = !opt_.setup.adb_exe.empty();
+  opt_.update.version = opt_.app_version;
+  opt_.update.repository = opt_.repository;
+  app_update_ = std::make_unique<AppUpdate>(opt_.update);
 }
 
 ServiceHost::~ServiceHost() { Stop(); }
@@ -28,12 +31,14 @@ ServiceHost::~ServiceHost() { Stop(); }
 void ServiceHost::Start() {
   control_->Start();
   setup_->Start();
+  app_update_->Load();
 }
 
 void ServiceHost::Stop() {
   control_->Stop();
   setup_->Stop();
   if (update_thread_.joinable()) update_thread_.join();
+  app_update_->Stop();
 }
 
 bool ServiceHost::Open(const std::string &path) const {
@@ -66,6 +71,9 @@ void ServiceHost::OnCommand(const Command &c) {
       break;
     case Command::OpenDownloadPage:
       Open(ReleasePageUrl(opt_.repository));
+      break;
+    case Command::UpdateApp:
+      app_update_->Begin();
       break;
     case Command::OpenModulesFolder:
       // The folder is made when it is absent: the file manager opens an existing folder.
@@ -161,12 +169,10 @@ bool ServiceHost::Poll() {
     std::lock_guard<std::mutex> lock(update_mu_);
     if (update_done_) {
       update_done_ = false;
-      if (update_.ok && update_.newer && model_.update_version != update_.version) {
-        model_.update_version = update_.version;
-        changed = true;
-      }
+      app_update_->Found(update_);
     }
   }
+  changed |= app_update_->Poll(model_);
   return changed;
 }
 

@@ -20,6 +20,7 @@ struct Command {
     OpenDataFolder,
     OpenLog,
     OpenDownloadPage,
+    UpdateApp,  // downloads the newer release found by the update check
     OpenModulesFolder,
     // Setup.
     SetupInstall,       // arg: "install", "update" or "reinstall"

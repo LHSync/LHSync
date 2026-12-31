@@ -467,10 +467,10 @@ TEST_CASE("every preview sample renders without a missing string") {
     CHECK(std::find(names.begin(), names.end(), s.name) == names.end());
     names.push_back(s.name);
   }
-  // 15 states x 3 tabs, 8 message bars and one with several, dialog, headset open, monado, events, stations closed, 3
-  // states of the controller relay row, the 2 reasons without a service and the one under Monado, the report row after
-  // a save, 17 states of the Modules tab.
-  CHECK(names.size() == 45 + 9 + 5 + 3 + 3 + 1 + 17);
+  // 15 states x 3 tabs, 8 message bars and one with several, 6 states of the app's update, dialog, headset open, monado,
+  // events, stations closed, 3 states of the controller relay row, the 2 reasons without a service and the one under
+  // Monado, the report row after a save, 17 states of the Modules tab.
+  CHECK(names.size() == 45 + 9 + 6 + 5 + 3 + 3 + 1 + 17);
 }
 
 namespace {

@@ -79,6 +79,18 @@ inline constexpr StringEntry kStrings[] = {
   {"warning.relay_restart.button", ""},
   {"warning.update_available.text", "LHSync {v} is available."},
   {"warning.update_available.button", "Open download page"},
+  {"warning.update_found.text", "LHSync {v} is available."},
+  {"warning.update_found.button", "Update"},
+  {"warning.update_downloading.text", "Downloading LHSync {v}: {n} %"},
+  {"warning.update_downloading.button", ""},
+  {"warning.update_ready.text", "LHSync {v} is downloaded. It installs when SteamVR closes."},
+  {"warning.update_ready.button", ""},
+  {"warning.update_ready_close.text", "LHSync {v} is downloaded. It installs when you close this window."},
+  {"warning.update_ready_close.button", ""},
+  {"warning.update_not_downloaded.text", "LHSync {v} was not downloaded: {e}"},
+  {"warning.update_not_downloaded.button", "Try again"},
+  {"warning.update_not_installed.text", "LHSync {v} was not installed: {e}"},
+  {"warning.update_not_installed.button", "Open download page"},
 
   // Status tab.
   {"button.realign", "Realign"},

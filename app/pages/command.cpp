@@ -25,6 +25,7 @@ const Name kNames[] = {
     {Command::OpenDataFolder, "open_data_folder"},
     {Command::OpenLog, "open_log"},
     {Command::OpenDownloadPage, "open_download_page"},
+    {Command::UpdateApp, "update_app"},
     {Command::OpenModulesFolder, "open_modules_folder"},
     {Command::SetupInstall, "setup_install"},
     {Command::SetupChooseDevice, "setup_choose_device"},

@@ -24,12 +24,30 @@ const BarSpec kBars[] = {
     {"level_none", MessageBar::Caution, ""},
     {"relay_restart", MessageBar::Caution, ""},
     {"update_available", MessageBar::Informational, "cmd:open_download_page"},
+    {"update_found", MessageBar::Informational, "cmd:update_app"},
+    {"update_downloading", MessageBar::Informational, ""},
+    {"update_ready", MessageBar::Informational, ""},
+    {"update_ready_close", MessageBar::Informational, ""},
+    {"update_not_downloaded", MessageBar::Caution, "cmd:update_app"},
+    {"update_not_installed", MessageBar::Caution, "cmd:open_download_page"},
 };
 
 const BarSpec *FindBar(const std::string &code) {
   for (auto &b : kBars)
     if (code == b.code) return &b;
   return nullptr;
+}
+
+// The message bar of a newer release.
+const char *UpdateBar(const PageModel &m) {
+  switch (m.update) {
+    case PageModel::Update::Downloading: return "update_downloading";
+    // Without a running SteamVR the setup waits for this window only. A silent service does not mean that.
+    case PageModel::Update::Ready: return m.no_service == "host_off" ? "update_ready_close" : "update_ready";
+    case PageModel::Update::NotDownloaded: return "update_not_downloaded";
+    case PageModel::Update::NotInstalled: return "update_not_installed";
+    default: return m.update_in_app ? "update_found" : "update_available";
+  }
 }
 
 std::string GenerationText(int g) {
@@ -66,17 +84,18 @@ float BuildStatusPage(PageContext &c) {
 
   float y = kStateRowsTop;
 
-  // Message bars, in the order of the status message; the update check adds update_available.
+  // Message bars, in the order of the status message; the update check adds the one of a newer release.
   std::vector<std::string> codes = s.warnings;
-  if (!m.update_version.empty() &&
-      std::find(codes.begin(), codes.end(), std::string("update_available")) == codes.end())
-    codes.push_back("update_available");
+  if (!m.update_version.empty()) {
+    const char *code = UpdateBar(m);
+    if (std::find(codes.begin(), codes.end(), code) == codes.end()) codes.push_back(code);
+  }
   for (const std::string &code : codes) {
     const BarSpec *b = FindBar(code);
     if (!b) continue;
     std::string text = StrFill(("warning." + code + ".text").c_str(),
                                {{"a", OrNone(s.part_version)}, {"b", s.part_ships.empty() ? m.app_version : s.part_ships},
-                                {"v", m.update_version}});
+                                {"v", m.update_version}, {"n", Fmt("%d", m.update_percent)}, {"e", m.update_error}});
     std::string button = Str(("warning." + code + ".button").c_str());
     // A part that updates itself does so from the bar; another one is updated on the Modules tab.
     const char *action = code == "part_old" && s.part_updatable ? "cmd:update_headset" : b->action;

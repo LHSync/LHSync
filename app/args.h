@@ -9,14 +9,14 @@
 namespace lhsync {
 
 struct AppArgs {
-  std::string mode;  // "", server, modules, preview, fixture, write-icon, version
-  std::string value;
-  platform::Pid server_pid = 0;
+  std::string mode;  // "", server, modules, preview, fixture, write-icon, run-update-setup, version
+  std::string value;  // run-update-setup: path of the app that started this one
+  platform::Pid server_pid = 0;  // run-update-setup: pid of the app that started this one
   int exit_after_ms = 0;
 };
 
-// false on an unknown or incomplete argument. write_icon: --write-icon is accepted.
-bool ParseAppArgs(int argc, char **argv, bool write_icon, AppArgs &a);
+// false on an unknown or incomplete argument. windows: --write-icon and --run-update-setup are accepted.
+bool ParseAppArgs(int argc, char **argv, bool windows, AppArgs &a);
 // Prints the usage to stderr and returns 2.
 int AppUsage(const char *exe, bool write_icon);
 // The page model of a --fixture file. false: the error went to stderr.

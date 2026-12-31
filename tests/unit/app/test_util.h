@@ -79,6 +79,8 @@ struct HttpServer {
   std::vector<std::string> requests;
   int status;
   std::string body;
+  // Set before the first request: replaces status and body by the request's first line.
+  std::function<void(const std::string &line, int &status, std::string &body)> route;
 
   HttpServer(int status_code, std::string response_body) : status(status_code), body(std::move(response_body)) {
     REQUIRE(l.Listen(platform::kIpv4Loopback, 0));
@@ -97,10 +99,13 @@ struct HttpServer {
           std::lock_guard<std::mutex> lock(mu);
           requests.push_back(req);
         }
-        std::string head = "HTTP/1.1 " + std::to_string(status) + (status == 200 ? " OK" : " Not Found") +
-                           "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
+        int st = status;
+        std::string b = body;
+        if (route) route(req.substr(0, req.find("\r\n")), st, b);
+        std::string head = "HTTP/1.1 " + std::to_string(st) + (st == 200 ? " OK" : " Not Found") +
+                           "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(b.size()) +
                            "\r\nConnection: close\r\n\r\n";
-        s.WriteAll(head + body, 2.0);
+        s.WriteAll(head + b, 2.0);
       }
     });
   }

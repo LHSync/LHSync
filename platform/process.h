@@ -18,8 +18,9 @@ bool ProcessAlive(Pid pid);
 bool ProcessRunning(const std::string &image_name);
 
 // Starts exe with args (args exclude the program name) in working_dir ("" .
+// leave_job (Windows): outside the job of this process where the job allows it, so its end does not end the new process.
 bool StartDetached(const std::string &exe, const std::vector<std::string> &args, const std::string &working_dir,
-                   Pid *pid = nullptr, std::string *error = nullptr);
+                   Pid *pid = nullptr, std::string *error = nullptr, bool leave_job = false);
 
 // Blocks until the process exits or timeout_s passes (negative: no limit). true: the process has exited.
 bool WaitProcessExit(Pid pid, double timeout_s);

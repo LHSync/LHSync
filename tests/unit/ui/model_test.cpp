@@ -22,7 +22,9 @@ TEST_CASE("strings: an entry for every state value and warning code") {
     CHECK(std::string(Str((std::string("state.") + s + ".title").c_str())).size() > 0);
   }
   const char *warnings[] = {"restart_steamvr", "space_calibrator_loaded", "origin_offset_changed", "no_part",
-                            "part_old",        "level_none",              "relay_restart",         "update_available"};
+                            "part_old",        "level_none",              "relay_restart",         "update_available",
+                            "update_found",    "update_downloading",      "update_ready",          "update_ready_close",
+                            "update_not_downloaded", "update_not_installed"};
   for (const char *w : warnings) {
     CHECK_MESSAGE(HasStr(std::string("warning.") + w + ".text"), w);
     CHECK_MESSAGE(HasStr(std::string("warning.") + w + ".button"), w);
@@ -185,7 +187,7 @@ TEST_CASE("commands: protocol lines and actions") {
   const char *actions[] = {"cmd:pause:1", "cmd:realign", "cmd:reset_room", "cmd:record:0", "cmd:save_report",
                            "cmd:set:enabled:false", "cmd:choose_headset:28bab817", "cmd:update_headset",
                            "cmd:open_data_folder",
-                           "cmd:open_log", "cmd:open_download_page", "cmd:open_modules_folder",
+                           "cmd:open_log", "cmd:open_download_page", "cmd:update_app", "cmd:open_modules_folder",
                            "cmd:setup_install:reinstall", "cmd:setup_choose_device:SER-1", "cmd:setup_ssh_install:frame",
                            "cmd:setup_pc_install", "cmd:setup_pc_uninstall", "cmd:setup_monado:1"};
   for (const char *a : actions) {
