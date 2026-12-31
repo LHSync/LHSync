@@ -1,6 +1,7 @@
 #include "app/update_check.h"
 
 #include "core/util/json.h"
+#include "core/util/sha256.h"
 #include "core/util/strings.h"
 #include "platform/http.h"
 
@@ -51,6 +52,29 @@ std::string ReleasePageUrl(const std::string &repository) {
   return "https://github.com/" + repository + "/releases/latest";
 }
 
+namespace {
+
+constexpr double kMaxSetupSize = 256.0 * 1024 * 1024;
+
+// The setup among the release's "assets": {"name", "size", "digest": "sha256:<hex>"}.
+void ReadSetupAsset(const JVal &release, UpdateResult &r) {
+  const JVal *assets = release.get("assets");
+  if (!assets || assets->t != JVal::Arr) return;
+  for (const JVal &a : assets->a) {
+    const JVal *name = a.get("name"), *size = a.get("size"), *digest = a.get("digest");
+    if (!name || name->s != kUpdateSetupFile || !size || !digest) continue;
+    const std::string prefix = "sha256:";
+    Sha256Digest d;
+    if (!StartsWith(digest->s, prefix) || !FromHex(digest->s.substr(prefix.size()), d.data(), d.size())) return;
+    if (!(size->num() >= 1 && size->num() <= kMaxSetupSize)) return;
+    r.setup_size = (uint64_t)size->num();
+    r.setup_sha256 = ToHex(d.data(), d.size());
+    return;
+  }
+}
+
+}  // namespace
+
 UpdateResult UpdateFromBody(int status, const std::string &body, const std::string &current) {
   UpdateResult r;
   if (status != 200) {
@@ -74,9 +98,11 @@ UpdateResult UpdateFromBody(int status, const std::string &body, const std::stri
     return r;
   }
   r.ok = true;
+  r.tag = tag->s;
   r.version = tag->s;
   if (!r.version.empty() && (r.version[0] == 'v' || r.version[0] == 'V')) r.version = r.version.substr(1);
   r.newer = c > 0;
+  ReadSetupAsset(v, r);
   return r;
 }
 

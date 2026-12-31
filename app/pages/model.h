@@ -137,6 +137,12 @@ struct PageModel {
   bool not_responding = false;  // no message from the service for 3 s
   std::string no_service;       // while no service answers: "host_off", "driver_off" or empty (app/host_facts.h)
   std::string update_version;   // newer release found by the update check; empty: none
+  // Update of this app (app/app_update.h).
+  enum class Update { Found, Downloading, Ready, NotDownloaded, NotInstalled };
+  Update update = Update::Found;  // Ready: the setup runs once SteamVR and the app are closed
+  bool update_in_app = false;     // the app can download and install the found release
+  int update_percent = 0;         // Downloading
+  std::string update_error;       // NotDownloaded, NotInstalled: the reason
   bool remembered_headset = false;  // headsets.json holds a headset (no_part needs none)
   StatusModel status;
   std::deque<EventLine> events;  // newest last; at most kMaxEvents

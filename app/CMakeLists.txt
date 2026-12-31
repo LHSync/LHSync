@@ -16,7 +16,8 @@ target_link_libraries(lhsync_setup PUBLIC lhsync_pages lhsync_platform)
 # lhsync_appcore: the portable parts of the app: app/*.cpp without the Windows-only files below, the window files and
 # the Linux-only files (*_linux.cpp).
 set(LHSYNC_REPOSITORY "LHSync/LHSync" CACHE STRING "GitHub repository <owner>/<name> of the releases")
-set(_lhsync_app_windows main.cpp window_win.cpp tray_win.cpp overlay.cpp overlay_win.cpp preview.cpp icon_file.cpp)
+set(_lhsync_app_windows main.cpp app_update_win.cpp window_win.cpp tray_win.cpp overlay.cpp overlay_win.cpp preview.cpp
+  icon_file.cpp)
 file(GLOB _lhsync_appcore_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 list(FILTER _lhsync_appcore_sources EXCLUDE REGEX "/window_(sdl|win)\\.cpp$")
 list(FILTER _lhsync_appcore_sources EXCLUDE REGEX "_linux\\.cpp$")

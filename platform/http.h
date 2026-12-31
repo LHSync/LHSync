@@ -1,5 +1,7 @@
-// One HTTP GET.
+// One HTTP GET, into memory or into a file.
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <string>
 
 namespace lhsync {
@@ -14,6 +16,14 @@ struct HttpResponse {
 // GET of url within timeout_s.
 HttpResponse HttpGet(const std::string &url, const std::string &user_agent, const std::string &accept,
                      double timeout_s);
+
+#ifdef _WIN32
+// GET of url into the file path, at most max_bytes. timeout_s limits each network operation, not the whole transfer.
+// progress gets the bytes written so far; false ends the download. status 200 with an empty error: the whole body is
+// in the file. Any other status ends the request at its headers.
+HttpResponse HttpDownload(const std::string &url, const std::string &user_agent, const std::string &path,
+                          uint64_t max_bytes, double timeout_s, const std::function<bool(uint64_t)> &progress);
+#endif
 
 struct UrlParts {
   bool secure = false;

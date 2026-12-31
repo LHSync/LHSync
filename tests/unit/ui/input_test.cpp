@@ -315,6 +315,46 @@ TEST_CASE("message bar buttons") {
   auto c = ClickAt(app, m, b.x + 5, b.y + 5);
   REQUIRE(c.size() == 1);
   CHECK(c[0].kind == Command::OpenDownloadPage);
+
+  // An app that can install the release itself: Update, then no button until it failed.
+  using Update = lhsync::pages::PageModel::Update;
+  const struct {
+    Update state;
+    const char *no_service;  // nullptr: the service answers
+    const char *text;
+    int command;  // -1: no button
+  } bars[] = {{Update::Found, nullptr, "LHSync 2.1.0 is available.", Command::UpdateApp},
+              {Update::Downloading, nullptr, "Downloading LHSync 2.1.0: 45 %", -1},
+              {Update::Ready, nullptr, "LHSync 2.1.0 is downloaded. It installs when SteamVR closes.", -1},
+              // SteamVR runs and the driver does not answer or is off; then SteamVR is closed.
+              {Update::Ready, "", "LHSync 2.1.0 is downloaded. It installs when SteamVR closes.", -1},
+              {Update::Ready, "driver_off", "LHSync 2.1.0 is downloaded. It installs when SteamVR closes.", -1},
+              {Update::Ready, "host_off", "LHSync 2.1.0 is downloaded. It installs when you close this window.", -1},
+              {Update::NotDownloaded, nullptr, "LHSync 2.1.0 was not downloaded: reason", Command::UpdateApp},
+              {Update::NotInstalled, nullptr, "LHSync 2.1.0 was not installed: reason", Command::OpenDownloadPage}};
+  m.update_in_app = true;
+  m.update_percent = 45;
+  m.update_error = "reason";
+  for (auto &t : bars) {
+    m.update = t.state;
+    m.not_responding = t.no_service != nullptr;
+    m.no_service = t.no_service ? t.no_service : "";
+    scene = app.Build(m, rc);
+    int n = 0;
+    for (auto &w : scene.List(lhsync::ui::Scene::Content))
+      if (auto *x = dynamic_cast<const lhsync::ui::MessageBar *>(w.get())) {
+        bar = x;
+        n++;
+      }
+    CHECK(n == 1);
+    CHECK(bar->text == t.text);
+    REQUIRE((bar->button != nullptr) == (t.command >= 0));
+    if (t.command < 0) continue;
+    b = bar->button->box;
+    c = ClickAt(app, m, b.x + 5, b.y + 5);
+    REQUIRE(c.size() == 1);
+    CHECK(c[0].kind == t.command);
+  }
 }
 
 TEST_CASE("scrolling: wheel moves the content, clamps, and keeps the header fixed") {

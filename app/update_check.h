@@ -1,5 +1,6 @@
 // Update check: one GET of <api base>/repos/<repository>/releases/latest; tag_name compared with this version.
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@ namespace lhsync {
 
 constexpr const char *kGitHubApi = "https://api.github.com";
 constexpr const char *kGitHubAccept = "application/vnd.github+json";
+constexpr const char *kUpdateSetupFile = "LHSync-Setup.exe";  // the Windows installer among a release's files
 
 // Dotted numbers with an optional leading 'v' or 'V' ("2.0.1", "v10.0"). false for any other text.
 bool ParseVersion(const std::string &text, std::vector<int> &parts);
@@ -26,6 +28,10 @@ struct UpdateResult {
   bool ok = false;           // a release was read
   bool newer = false;        // its tag is newer than the current version
   std::string version;       // tag_name without a leading 'v'
+  std::string tag;           // tag_name
+  // The release's kUpdateSetupFile; size 0 and empty when it is absent or has no SHA-256.
+  uint64_t setup_size = 0;
+  std::string setup_sha256;  // lower-case hex
   std::string error;
 };
 

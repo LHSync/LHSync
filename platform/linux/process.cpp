@@ -110,7 +110,7 @@ bool ProcessRunning(const std::string &image_name) {
 }
 
 bool StartDetached(const std::string &exe, const std::vector<std::string> &args, const std::string &working_dir,
-                   Pid *pid, std::string *error) {
+                   Pid *pid, std::string *error, bool) {
   return Spawn(exe, args, working_dir, false, pid, error);
 }
 
